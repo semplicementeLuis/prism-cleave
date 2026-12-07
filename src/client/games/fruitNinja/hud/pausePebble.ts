@@ -8,6 +8,7 @@ export function isTap(down: { x: number; y: number }, up: { x: number; y: number
 }
 
 const VW = 90, VH = 84;
+const FADE_SEC = 0.2;
 const SPEC: RockSpec = { vw: VW, vh: VH, thickness: 9, outline: { cx: 45, cy: 36, w: 76, h: 56, seed: 31, jag: 0.08, points: 22 } };
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
@@ -27,6 +28,8 @@ export class PausePebble {
   private body = new FloatBody(HUD_FLOATS.pause);
   private sprite: RockSprite | null = null;
   private x = 0; private y = 0; private w = 0; private h = 0;
+  /** Fade 0..1; the pebble fades in/out (≤ 200 ms, same under reduced motion) instead of cutting out. */
+  private alpha = 0;
 
   layout(w: number, _h: number, ui: number): void {
     const margin = 0.02 * w;
@@ -62,14 +65,17 @@ export class PausePebble {
   }
 
   update(dtSec: number): void {
-    this.body.step(dtSec);
+    const dt = Math.max(0, Math.min(0.1, dtSec));
+    this.body.step(dt);
+    this.alpha = this.visible ? Math.min(1, this.alpha + dt / FADE_SEC) : Math.max(0, this.alpha - dt / FADE_SEC);
   }
 
   draw(ctx: CanvasRenderingContext2D, t: number, parX: number, parY: number, motion: number, shake: Pose): void {
-    if (!this.sprite) return;
+    if (!this.sprite || this.alpha <= 0) return;
     const p = this.body.pose(t, parX, parY, motion);
     const u = this.w / VW;
     ctx.save();
+    ctx.globalAlpha *= this.alpha;
     ctx.translate(this.x + this.w / 2 + p.x + shake.x, this.y + this.h / 2 + p.y + shake.y);
     ctx.rotate((p.rotDeg * Math.PI) / 180);
     drawSprite(ctx, this.sprite, this.w);

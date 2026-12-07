@@ -5,6 +5,7 @@ import { deviceRatio, drawEngraved, drawSprite, FONT_SERIF, hudWidth, renderRock
 import { drawCutGem, polygon } from '../../../ui/gemCanvas.js';
 import { rgba, shadeHex } from '../../../ui/gemMath.js';
 import type { RenderScene } from '../renderer.js';
+import { hudActions, type HudFrame } from './hudSignals.js';
 import { ejectGem, GEM_RISE_STAGGER_SEC, gemsToEject, newGem, riseGem, stepGem, type GemState } from './gemFlight.js';
 
 const VW = 400, VH = 150;
@@ -20,6 +21,8 @@ const SOCKET_DECAY = 1.3;
 const HEARTBEAT_SEC = 1.1;
 const LEAVE_SEC = 1.5;
 const ZEN_SECONDS = 60;
+const REDUCED_FADE_SEC = 0.2;
+const RISE_WHEN_AWAY_BELOW = 0.3;
 
 const easeInCubic = (p: number): number => p * p * p;
 
@@ -98,6 +101,8 @@ export class LivesRock {
   private sockGlow = [0, 0, 0];
   private pendingEjects: Array<{ i: number; delay: number }> = [];
   private lives = -1;
+  private prev: HudFrame | null = null;
+  private pendingRise: number[] | null = null;
   private phase = '';
   private mode = 'classic';
   private timeLeft = ZEN_SECONDS;
@@ -138,16 +143,32 @@ export class LivesRock {
 
   sync(scene: RenderScene): void {
     const hud = scene.hud;
-    const prevPhase = this.phase;
+    const frame: HudFrame = { phase: hud.phase, mode: hud.mode, lives: hud.lives, score: hud.score };
+    const act = hudActions(this.prev, frame);
+    const prevPhase = this.prev?.phase ?? '';
+    this.prev = frame;
     this.phase = hud.phase;
     this.mode = hud.mode;
     this.timeLeft = hud.timeLeftSec;
     const next = Math.max(0, hud.lives);
 
     if (this.lives < 0) {
-      // first frame: gems match the current lives, no animation
+      // first frame: sockets start empty; the first Classic run raises the gems
       this.lives = next;
-      this.gems.forEach((g, i) => { if (i >= next) { g.mode = 'gone'; g.opacity = 0; } });
+      for (const g of this.gems) { g.mode = 'gone'; g.opacity = 0; }
+    }
+
+    if (act.newGame) {
+      this.pendingRise = null;
+      if (hud.mode === 'zen') {
+        // Zen shows the countdown: empty the sockets silently, so the next Classic run raises all three
+        this.pendingEjects = [];
+        for (const g of this.gems) { g.mode = 'gone'; g.opacity = 0; }
+      } else {
+        this.pendingEjects = this.pendingEjects.filter((p) => !act.rise.includes(p.i));
+        this.pendingRise = act.rise;
+      }
+      this.lives = next;
     }
 
     for (const ev of scene.events) {
@@ -156,23 +177,30 @@ export class LivesRock {
     }
     if (next < this.lives) this.lose(next); // safety net: lives dropped without an event
 
-    if (next > this.lives) {
-      const u = this.w / VW || 1;
-      const below = (this.viewH - (this.y + (SOCK_Y / VH) * this.h)) / u + 40;
-      let k = 0;
-      for (let i = 0; i < COUNT; i++) {
-        const g = this.gems[i];
-        if (i >= next || g.mode === 'set') continue;
-        this.pendingEjects = this.pendingEjects.filter((p) => p.i !== i);
-        if (this.motion === 0) Object.assign(g, newGem()); // reduced motion: the gem is simply back
-        else riseGem(g, k * GEM_RISE_STAGGER_SEC + 0.05, below, (i - 1) * -30);
-        k++;
-      }
-      this.lives = next;
+    if (act.eject.length > 0) {
+      // game over with gems still set (a bomb): the slab must leave empty
+      act.eject.forEach((i, k) => {
+        if (this.gems[i].mode === 'gone' || this.pendingEjects.some((p) => p.i === i)) return;
+        this.pendingEjects.push({ i, delay: k * EJECT_STAGGER });
+      });
+      this.lives = 0;
     }
 
     if (prevPhase !== this.phase && this.phase !== 'playing' && this.phase !== 'paused' && this.phase !== 'gameover') {
       this.away = 1; // menu / lab: gone; it will rise back in when play starts
+    }
+  }
+
+  private startRise(indices: number[]): void {
+    const u = this.w / VW || 1;
+    const below = (this.viewH - (this.y + (SOCK_Y / VH) * this.h)) / u + 40;
+    let k = 0;
+    for (const i of indices) {
+      const g = this.gems[i];
+      if (!g || g.mode === 'set') continue;
+      if (this.motion === 0) Object.assign(g, newGem()); // reduced motion: the gem is simply back
+      else riseGem(g, k * GEM_RISE_STAGGER_SEC + 0.05, below, (i - 1) * -30);
+      k++;
     }
   }
 
@@ -197,8 +225,14 @@ export class LivesRock {
       this.kick(-(i - 1) * 8, 95, -(i - 1) * 22);
     }
 
+    // gems rise once the slab is mostly back, so the beat is readable
+    if (this.pendingRise && (this.away < RISE_WHEN_AWAY_BELOW || this.motion === 0)) {
+      this.startRise(this.pendingRise);
+      this.pendingRise = null;
+    }
+
     this.gems.forEach((g, i) => {
-      if (stepGem(g, dt) === 'settled') {
+      if (stepGem(g, dt) === 'settled' && this.mode === 'classic') {
         this.sockGlow[i] = 0.7;
         this.kick(0, -45, (i - 1) * 9);
       }
@@ -208,8 +242,9 @@ export class LivesRock {
     const inFlight = this.pendingEjects.length > 0 || this.gems.some((g) => g.mode === 'eject');
     const leaving = this.phase === 'gameover' && !inFlight;
     const returning = this.phase === 'playing' || this.phase === 'paused';
-    if (leaving) this.away = Math.min(1, this.away + dt / LEAVE_SEC);
-    else if (returning) this.away = Math.max(0, this.away - dt / LEAVE_SEC);
+    const leaveSec = this.motion === 0 ? REDUCED_FADE_SEC : LEAVE_SEC; // reduced motion: a short fade only
+    if (leaving) this.away = Math.min(1, this.away + dt / leaveSec);
+    else if (returning) this.away = Math.max(0, this.away - dt / leaveSec);
   }
 
   draw(ctx: CanvasRenderingContext2D, t: number, parX: number, parY: number, motion: number, shake: Pose): void {

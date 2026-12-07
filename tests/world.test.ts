@@ -11,6 +11,7 @@ import type { ControllerState } from '../src/client/input/controllerPipeline.js'
 import type { SoundEngine } from '../src/client/audio/soundEngine.js';
 import { LightMotes, motePosition } from '../src/client/games/fruitNinja/hud/lightMotes.js';
 import { isTap } from '../src/client/games/fruitNinja/hud/pausePebble.js';
+import { hudActions } from '../src/client/games/fruitNinja/hud/hudSignals.js';
 
 test('mulberry32 is deterministic per seed and stays in [0,1)', () => {
   const a = mulberry32(7), b = mulberry32(7), c = mulberry32(8);
@@ -167,4 +168,38 @@ test('engine emits lifeLost events whose sum matches lives lost, and freezes ent
 test('pause pebble only pauses on a tap, not on a swipe that crosses it', () => {
   assert.equal(isTap({ x: 10, y: 10 }, { x: 14, y: 13 }), true);
   assert.equal(isTap({ x: 10, y: 10 }, { x: 16, y: 10 }), false);
+});
+
+const frame = (phase: string, mode: string, lives: number, score: number) => ({ phase, mode, lives, score });
+
+test('bomb game over in Classic ejects the remaining gems right to left', () => {
+  const a = hudActions(frame('playing', 'classic', 2, 40), frame('gameover', 'classic', 2, 40));
+  assert.deepEqual(a.eject, [1, 0]);
+  assert.equal(a.flushLight, true);
+  assert.equal(a.newGame, false);
+  assert.deepEqual(hudActions(frame('playing', 'classic', 0, 40), frame('gameover', 'classic', 0, 40)).eject, []);
+});
+test('gameover → new Classic game raises all three gems', () => {
+  const a = hudActions(frame('gameover', 'classic', 0, 40), frame('playing', 'classic', 3, 0));
+  assert.equal(a.newGame, true);
+  assert.deepEqual(a.rise, [0, 1, 2]);
+});
+test('zen → classic raises the gems; a zen game raises none', () => {
+  assert.deepEqual(hudActions(frame('menu', 'zen', 3, 12), frame('playing', 'classic', 3, 0)).rise, [0, 1, 2]);
+  const z = hudActions(frame('menu', 'classic', 0, 0), frame('playing', 'zen', 3, 0));
+  assert.equal(z.newGame, true);
+  assert.deepEqual(z.rise, []);
+  assert.deepEqual(hudActions(frame('playing', 'zen', 3, 10), frame('gameover', 'zen', 3, 10)).eject, []);
+});
+test('restart while playing or paused (score drops) is a new game that flushes the light', () => {
+  for (const p of ['playing', 'paused']) {
+    const a = hudActions(frame(p, 'classic', 1, 55), frame('playing', 'classic', 3, 0));
+    assert.equal(a.newGame, true);
+    assert.equal(a.flushLight, true);
+    assert.deepEqual(a.rise, [0, 1, 2]);
+  }
+  const steady = hudActions(frame('playing', 'classic', 3, 10), frame('playing', 'classic', 3, 12));
+  assert.deepEqual(steady, { newGame: false, flushLight: false, eject: [], rise: [] });
+  const resume = hudActions(frame('paused', 'classic', 3, 10), frame('playing', 'classic', 3, 10));
+  assert.equal(resume.newGame, false);
 });

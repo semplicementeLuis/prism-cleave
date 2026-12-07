@@ -207,7 +207,11 @@ export function drawEngraved(
   ctx.font = `600 ${o.size}px ${o.font}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = 'rgba(220, 230, 255, 0.3)';
+  // upper-left wall of the cut, in shadow (the key light comes from the top-left)
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  fillTracked(ctx, text, x - 0.5, y - 0.6, o.tracking);
+  // lower-right lip catching the key light
+  ctx.fillStyle = 'rgba(224, 232, 255, 0.5)';
   fillTracked(ctx, text, x + 0.7, y + 0.9, o.tracking);
   ctx.fillStyle = '#08070b';
   fillTracked(ctx, text, x, y, o.tracking);

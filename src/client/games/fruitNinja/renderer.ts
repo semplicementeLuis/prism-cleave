@@ -1078,8 +1078,8 @@ export class FruitNinjaRenderer {
     this.scoreStone.sync(scene, this.motes, this.ledger);
     this.livesRock.update(dt);
     this.scoreStone.update(dt);
-    this.pausePebble.update(dt);
     this.pausePebble.visible = scene.hud.phase === 'playing';
+    this.pausePebble.update(dt);
   }
 
   private drawGeodeHud(ctx: CanvasRenderingContext2D, scene: RenderScene): void {
@@ -1092,7 +1092,7 @@ export class FruitNinjaRenderer {
     const m = this.motion;
     this.livesRock.draw(ctx, t, parX, parY, m, shake);
     this.scoreStone.draw(ctx, t, parX, parY, m, shake);
-    if (this.pausePebble.visible) this.pausePebble.draw(ctx, t, parX, parY, m, shake);
+    this.pausePebble.draw(ctx, t, parX, parY, m, shake);
     if (hud.phase === 'playing' || hud.phase === 'paused') {
       ctx.save();
       ctx.translate(shake.x, shake.y);

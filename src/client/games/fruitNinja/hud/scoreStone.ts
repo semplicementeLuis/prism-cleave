@@ -2,14 +2,18 @@ import { FloatBody, HUD_FLOATS, type Pose } from '../../../world/floatBody.js';
 import { mulberry32, type Rng } from '../../../world/random.js';
 import { deviceRatio, drawEngraved, drawSprite, FONT_SERIF, FONT_UI, hudWidth, measureTracked, renderRockSprite, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
 import type { RenderScene } from '../renderer.js';
+import { hudActions, type HudFrame } from './hudSignals.js';
 import type { LightMotes } from './lightMotes.js';
 import type { ScoreLedger } from './scoreLedger.js';
 
 const VW = 240, VH = 130;
-const SPEC: RockSpec = { vw: VW, vh: VH, thickness: 13, outline: { cx: 120, cy: 56, w: 222, h: 92, seed: 12, jag: 0.06, points: 32 } };
+// Outline a little taller than the prototype (92 → 100) so ≥ 14 px labels at 1080p still breathe (ruling R9).
+const SPEC: RockSpec = { vw: VW, vh: VH, thickness: 13, outline: { cx: 120, cy: 58, w: 222, h: 100, seed: 12, jag: 0.06, points: 32 } };
+/** Label size in rock units: 12.5 × (≈280 px / 240) ≈ 14.6 px at 1920×1080. */
+const LABEL = 12.5;
 const GLOW_SEC = 0.6;
 const ARRIVAL_KICK = 14;
-const FADE_SEC = 0.25;
+const FADE_SEC = 0.2; // ≤ 200 ms, also under reduced motion
 
 const inPlay = (phase: string): boolean => phase === 'playing' || phase === 'paused';
 
@@ -24,6 +28,7 @@ export class ScoreStone {
   private motes: LightMotes | null = null;
   private ledger: ScoreLedger | null = null;
   private phase = '';
+  private prev: HudFrame | null = null;
   private score = 0;
   private best = 0;
   private glow = 0;
@@ -35,29 +40,33 @@ export class ScoreStone {
 
   layout(w: number, _h: number, ui: number): void {
     this.ui = ui;
-    this.w = hudWidth(0.15, ui, 160);
+    this.w = hudWidth(0.17, ui, 180); // 15% in the brief, enlarged for legible labels (R9)
     this.h = (this.w * VH) / VW;
     const u = this.w / VW;
     const margin = 0.02 * w;
     this.x = margin - 9 * u; // outline left edge (rock x≈9) on the margin
-    this.y = margin - 10 * u; // outline top edge (rock y≈10) on the margin
+    this.y = margin - 8 * u; // outline top edge (rock y≈8) on the margin
     const scale = u * deviceRatio();
     if (!this.sprite || Math.abs(this.sprite.scale - scale) > 1e-3) this.sprite = renderRockSprite(SPEC, scale);
   }
 
   /** Where light motes fly to: the middle of the engraved number, in CSS px. */
   target(): { x: number; y: number } {
-    return { x: this.x + this.w * 0.5, y: this.y + this.h * 0.58 };
+    return { x: this.x + this.w * 0.5, y: this.y + this.h * (64 / VH) };
   }
 
   sync(scene: RenderScene, motes: LightMotes, ledger: ScoreLedger): void {
     const hud = scene.hud;
     this.motes = motes;
     this.ledger = ledger;
-    const wasInPlay = inPlay(this.phase);
+    const frame: HudFrame = { phase: hud.phase, mode: hud.mode, lives: hud.lives, score: hud.score };
+    const act = hudActions(this.prev, frame);
+    this.prev = frame;
     this.phase = hud.phase;
-    if (wasInPlay && !inPlay(hud.phase)) {
-      ledger.flush();
+    if (act.flushLight) {
+      // leaving play, or a new run (incl. a restart from the phone while playing/paused)
+      if (act.newGame) ledger.reset();
+      else ledger.flush();
       motes.clear();
     }
     if (inPlay(hud.phase)) {
@@ -100,12 +109,12 @@ export class ScoreStone {
     drawSprite(ctx, this.sprite, this.w);
     ctx.scale(u, u);
     ctx.translate(-VW / 2, -VH / 2);
-    drawEngraved(ctx, 'PUNTI', 120, 34, { font: FONT_UI, size: 12, tracking: 4.5, lit: false });
+    drawEngraved(ctx, 'PUNTI', 120, 33, { font: FONT_UI, size: LABEL, tracking: 4.5, lit: false });
     const num = String(this.score);
     ctx.font = `600 46px ${FONT_SERIF}`;
     const fit = Math.min(1, 204 / Math.max(1, measureTracked(ctx, num, 1.5)));
-    drawEngraved(ctx, num, 120, 80, { font: FONT_SERIF, size: 46 * fit, tracking: 1.5 * fit, lit: true, glow: this.glow });
-    drawEngraved(ctx, `RECORD ${this.best}`, 120, 98, { font: FONT_UI, size: 9.5, tracking: 2.4, lit: false });
+    drawEngraved(ctx, num, 120, 79, { font: FONT_SERIF, size: 46 * fit, tracking: 1.5 * fit, lit: true, glow: this.glow });
+    drawEngraved(ctx, `RECORD ${this.best}`, 120, 100, { font: FONT_UI, size: LABEL, tracking: 2, lit: false });
     ctx.restore();
   }
 }
