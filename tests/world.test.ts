@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mulberry32, valueNoise2D } from '../src/client/world/random.js';
 import { roughOutline } from '../src/client/world/rockShape.js';
+import { FloatBody, HUD_FLOATS, motionScale } from '../src/client/world/floatBody.js';
 
 test('mulberry32 is deterministic per seed and stays in [0,1)', () => {
   const a = mulberry32(7), b = mulberry32(7), c = mulberry32(8);
@@ -24,4 +25,33 @@ test('roughOutline is deterministic and stays within jag of the box', () => {
     assert.ok(Math.abs(x - 200) <= 180 * 1.05 + 1e-9);
     assert.ok(Math.abs(y - 60) <= 48 * 1.05 + 1e-9);
   }
+});
+
+test('FloatBody pose stays inside its amplitude with no kicks', () => {
+  const b = new FloatBody({ ampX: 1.3, ampY: 3, ampRotDeg: 0.35, periodX: 9.7, periodY: 7.3, periodRot: 8.3, phase: 0, parallaxPx: 7 });
+  for (let t = 0; t < 30; t += 0.1) {
+    const p = b.pose(t, 0, 0, 1);
+    assert.ok(Math.abs(p.x) <= 1.3 + 1e-9 && Math.abs(p.y) <= 3 * 1.35 + 1e-9 && Math.abs(p.rotDeg) <= 0.35 + 1e-9);
+  }
+});
+test('FloatBody parallax moves opposite to the pointer by parallaxPx', () => {
+  const b = new FloatBody({ ampX: 0, ampY: 0, ampRotDeg: 0, periodX: 9, periodY: 7, periodRot: 8, phase: 0, parallaxPx: 7 });
+  assert.equal(b.pose(0, 1, 0, 1).x, -7);
+});
+test('FloatBody: two kicks in 100 ms and a 1 s frame gap stay bounded and settle', () => {
+  const b = new FloatBody({ ampX: 0, ampY: 0, ampRotDeg: 0, periodX: 9, periodY: 7, periodRot: 8, phase: 0, parallaxPx: 0 });
+  b.kick(0, 95, 22, 1); b.step(0.1); b.kick(0, 95, -22, 1);
+  b.step(1.0);
+  for (let i = 0; i < 200; i++) { b.step(1 / 60); const p = b.pose(0, 0, 0, 1); assert.ok(Math.abs(p.y) < 20 && Math.abs(p.rotDeg) < 10); }
+  const p = b.pose(0, 0, 0, 1);
+  assert.ok(Math.abs(p.y) < 0.05 && Math.abs(p.rotDeg) < 0.05);
+});
+test('FloatBody with motion 0 is perfectly still and ignores kicks', () => {
+  const b = new FloatBody({ ampX: 1.3, ampY: 3, ampRotDeg: 0.35, periodX: 9.7, periodY: 7.3, periodRot: 8.3, phase: 1, parallaxPx: 7 });
+  b.kick(10, 95, 22, 0); b.step(0.05);
+  assert.deepEqual(b.pose(3.2, 0.8, -0.4, 0), { x: 0, y: 0, rotDeg: 0 });
+});
+test('HUD_FLOATS respect the amplitude bound and motionScale is 1 in Node', () => {
+  for (const f of Object.values(HUD_FLOATS)) assert.ok(1.35 * f.ampY <= 3 + 1e-9);
+  assert.equal(motionScale(), 1);
 });
