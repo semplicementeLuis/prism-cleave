@@ -38,7 +38,10 @@ test('dust: 90 motes, denser toward the bottom, static under reduced motion', ()
 test('far rocks: 7 of them at depth 0.3–0.8', () => {
   const rocks = buildFarRocks(777);
   assert.equal(rocks.length, 7);
-  for (const r of rocks) assert.ok(r.depth >= 0.3 && r.depth <= 0.8);
+  for (const r of rocks) {
+    assert.ok(r.depth >= 0.3 && r.depth <= 0.8);
+    assert.ok(r.spin <= 0.035, `spin ${r.spin} rad swings the baked rims off their lights`);
+  }
 });
 
 test('rim teeth follow an arc from 1.035H at the edges to 0.98H in the middle', () => {

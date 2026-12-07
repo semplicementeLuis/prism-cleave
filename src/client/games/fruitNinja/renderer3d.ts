@@ -12,6 +12,8 @@ interface LoadedAssetPack {
 const BOMB = { outer: 0x14110f, core: 0x2a1206, emissive: 0xff8a3d };
 const EXPOSURE = 1.04;
 const EXPOSURE_PAUSED = 0.8;
+/** Seconds for the pause dim to tween fully in or out. */
+const EXPOSURE_TWEEN = 0.2;
 
 const ALL_KINDS: FruitKind[] = ['watermelon', 'banana', 'orange', 'pomegranate', 'bomb'];
 
@@ -35,6 +37,8 @@ export class Fruit3DRenderer {
   private width = 1280;
   private height = 720;
   private disposed = false;
+  private exposure = EXPOSURE;
+  private exposureLastMs = -1;
 
   private assets = new Map<FruitKind, LoadedAssetPack>();
   private wholeNodes = new Map<number, { kind: FruitKind; obj: THREE.Object3D }>();
@@ -109,11 +113,13 @@ export class Fruit3DRenderer {
       envScene.add(mesh);
     };
 
-    addPanel(0xffffff, 2.8, [0, 7, 2], [Math.PI / 2, 0, 0], [10, 4.5]);
-    addPanel(0xb8f2ff, 2.4, [-8, 1.5, 2], [0, Math.PI / 2, 0], [8, 3.2]);
-    addPanel(0xffe6c2, 2.1, [8, 2.0, 2], [0, -Math.PI / 2, 0], [8, 3.2]);
-    addPanel(0xdbeafe, 2.6, [0, 3.5, -8], [0, 0, 0], [12, 3.5]);
-    addPanel(0xf5d0fe, 0.9, [0, -6.5, 4], [-Math.PI / 2, 0, 0], [9, 5]);
+    // reflections follow the world's two lights: cold key star top-left, violet geode fill below,
+    // dark neutral elsewhere (no cyan, warm or pink panels)
+    addPanel(0xdfe8ff, 2.8, [-1.5, 7, 2], [Math.PI / 2, 0, 0], [10, 4.5]);
+    addPanel(0xdfe8ff, 2.6, [-8, 3, 2], [0, Math.PI / 2, 0], [8, 3.2]);
+    addPanel(0x8a8f9c, 0.9, [8, 2.0, 2], [0, -Math.PI / 2, 0], [8, 3.2]);
+    addPanel(0xdfe8ff, 2.2, [0, 3.5, -8], [0, 0, 0], [12, 3.5]);
+    addPanel(0x7b5cff, 2.0, [0, -6.5, 4], [-Math.PI / 2, 0, 0], [9, 5]);
 
     const rt = this.pmrem.fromScene(envScene, 0.035);
     envScene.traverse((o) => {
@@ -314,7 +320,13 @@ export class Fruit3DRenderer {
     const { shakeX, shakeY } = sceneData;
 
     // time stops in pause: frozen fruit stay in place, the world dims and loses saturation
-    this.renderer.toneMappingExposure = sceneData.hud.phase === 'paused' ? EXPOSURE_PAUSED : EXPOSURE;
+    // tweened over ~200 ms and set every frame, so every way out of pause restores it
+    const target = sceneData.hud.phase === 'paused' ? EXPOSURE_PAUSED : EXPOSURE;
+    const dt = this.exposureLastMs < 0 ? 1 : Math.max(0, (sceneData.nowMs - this.exposureLastMs) * 0.001);
+    this.exposureLastMs = sceneData.nowMs;
+    const step = ((EXPOSURE - EXPOSURE_PAUSED) * Math.min(dt, 1)) / EXPOSURE_TWEEN;
+    this.exposure = target > this.exposure ? Math.min(target, this.exposure + step) : Math.max(target, this.exposure - step);
+    this.renderer.toneMappingExposure = this.exposure;
 
     // 1. Sync Whole Crystal Fruits & Menu Orbs (+ fruit held frozen while paused, drawn static)
     const activeWholeIds = new Set<number>();

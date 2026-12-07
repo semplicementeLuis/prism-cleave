@@ -235,7 +235,7 @@ export class FruitNinjaRenderer {
     const hasPtr = ctrl.connected || ctrl.source === 'mouse';
     const parX = hasPtr ? (ctrl.x - 0.5) * 2 : 0;
     const parY = hasPtr ? (ctrl.y - 0.5) * 2 : 0;
-    const calm = hud.phase !== 'playing' && hud.phase !== 'paused';
+    const calm = hud.phase !== 'playing'; // menu, pause, game over, lab (spec §4.1)
     this.sky.resize(width, height, deviceRatio());
     this.sky.draw(ctx, t, parX, parY, this.motion, calm);
 

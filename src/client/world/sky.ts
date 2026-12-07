@@ -63,7 +63,7 @@ export function buildFarRocks(seed: number): FarRock[] {
       y: 0.15 + r() * 0.6,
       size: 0.008 + r() * 0.022,
       rot: r() * TAU,
-      spin: 0.15 + r() * 0.25,
+      spin: 0.02 + r() * 0.015, // ≤ ~2°: keeps the baked key/fill rims facing their lights
       spinW: TAU / (40 + r() * 40),
       vx: (r() - 0.5) * 0.004,
       depth: 0.3 + r() * 0.5,
@@ -118,7 +118,8 @@ export class GeodeSky {
   private readonly dust = buildDust(90, 4242);
   private readonly teeth = buildRimTeeth(99);
   /** Gradients are built lazily on the drawing context, once per size, then translated. */
-  private gradKey = '';
+  private gradW = -1;
+  private gradH = -1;
   private keyGrad: CanvasGradient | null = null;
   private geodeGrad: CanvasGradient | null = null;
 
@@ -127,7 +128,7 @@ export class GeodeSky {
     this.w = w;
     this.h = h;
     this.dpr = dpr;
-    this.gradKey = '';
+    this.gradW = -1;
     this.buildStars();
     this.buildRim();
     this.buildRocks();
@@ -200,13 +201,58 @@ export class GeodeSky {
     this.rimBody = body;
     this.rimEdge = edge;
     if (!gb || !ge) return;
-    gb.fillStyle = '#0b0812';
     ge.strokeStyle = 'rgb(150,115,255)';
     ge.lineWidth = 1;
     ge.lineJoin = 'round';
+    gb.lineJoin = 'round';
     for (const c of this.teeth) {
+      // body: opaque, but lighter violet toward the tip, as if the glow shone through it
+      const bx = c.x * W + PAD;
+      const by = c.base * H - this.rimTop;
+      const tw = c.w * W;
+      const tipX = bx + c.lean * tw;
+      const tipY = by - c.h * H;
+      const fill = gb.createLinearGradient(0, tipY, 0, by);
+      fill.addColorStop(0, '#3b2b6b');
+      fill.addColorStop(0.35, '#1c1434');
+      fill.addColorStop(1, '#0b0812');
       this.toothPath(gb, c, true);
+      gb.fillStyle = fill;
       gb.fill();
+      // the face turned toward the geode glow (below the centre) catches a little more light
+      const litRight = bx < W * 0.5 + PAD;
+      const side = litRight ? 1 : -1;
+      const facetX = bx + side * tw * (0.15 + 0.25 * Math.abs(c.lean));
+      gb.beginPath();
+      gb.moveTo(tipX, tipY);
+      gb.lineTo(facetX, by);
+      gb.lineTo(bx + side * tw, by);
+      gb.closePath();
+      const face = gb.createLinearGradient(0, tipY, 0, by);
+      face.addColorStop(0, 'rgba(150,120,255,0.22)');
+      face.addColorStop(1, 'rgba(123,92,255,0.03)');
+      gb.fillStyle = face;
+      gb.fill();
+      // internal facet line
+      gb.beginPath();
+      gb.moveTo(tipX, tipY);
+      gb.lineTo(facetX, by);
+      gb.strokeStyle = 'rgba(175,150,255,0.28)';
+      gb.lineWidth = 0.7;
+      gb.stroke();
+      // lit edge on the glow side, a fainter lilac line on the other
+      gb.beginPath();
+      gb.moveTo(tipX, tipY);
+      gb.lineTo(bx + side * tw, by);
+      gb.strokeStyle = 'rgba(200,180,255,0.5)';
+      gb.lineWidth = 0.9;
+      gb.stroke();
+      gb.beginPath();
+      gb.moveTo(tipX, tipY);
+      gb.lineTo(bx - side * tw, by);
+      gb.strokeStyle = 'rgba(170,140,255,0.16)';
+      gb.lineWidth = 0.7;
+      gb.stroke();
       ge.globalCompositeOperation = 'destination-out';
       this.toothPath(ge, c, true);
       ge.fill();
@@ -263,9 +309,9 @@ export class GeodeSky {
   }
 
   private ensureGradients(ctx: CanvasRenderingContext2D): void {
-    const key = `${this.w}x${this.h}`;
-    if (key === this.gradKey && this.keyGrad && this.geodeGrad) return;
-    this.gradKey = key;
+    if (this.w === this.gradW && this.h === this.gradH && this.keyGrad && this.geodeGrad) return;
+    this.gradW = this.w;
+    this.gradH = this.h;
     const { w: W } = this;
     // both built at the origin; draw() translates to the centre
     const kg = ctx.createRadialGradient(0, 0, 0, 0, 0, W * 0.42);
@@ -280,7 +326,7 @@ export class GeodeSky {
     this.geodeGrad = gg;
   }
 
-  /** parX/parY in [-1, 1]; motion 0 = static world; calm = menu / game over / lab. */
+  /** parX/parY in [-1, 1]; motion 0 = static world; calm = any phase but playing. */
   draw(ctx: CanvasRenderingContext2D, t: number, parX: number, parY: number, motion: number, calm: boolean): void {
     const { w: W, h: H } = this;
     if (!this.stars || W <= 0) return;
@@ -329,14 +375,14 @@ export class GeodeSky {
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
 
-    // far rocks: drift, slow rock, up to 6 px parallax
+    // far rocks: drift, a slight rock, up to 4 px parallax
     for (let i = 0; i < this.rocks.length; i++) {
       const r = this.rocks[i];
       const s = this.rockSprites[i];
       if (!s) continue;
       let xn = (r.x + r.vx * t * m) % 1.1;
       if (xn < 0) xn += 1.1;
-      const x = (xn - 0.05) * W - px * r.depth * 6;
+      const x = (xn - 0.05) * W - px * r.depth * 5; // depth ≤ 0.8 → ≤ 4 px (spec §3: background 1–4 px)
       const y = r.y * H + m * Math.sin(t * 0.3 + r.ph) * 3 - py * r.depth * 4;
       const rot = m * r.spin * Math.sin(t * r.spinW + r.ph);
       ctx.save();
@@ -346,9 +392,9 @@ export class GeodeSky {
       ctx.restore();
     }
 
-    // the rim of the great geode: backlit crystal teeth, 5 px parallax
+    // the rim of the great geode: backlit crystal teeth, 4 px parallax
     if (this.rimBody && this.rimEdge) {
-      const ox = -PAD - px * 5;
+      const ox = -PAD - px * 4;
       const oy = this.rimTop - py * 3;
       const rw = W + PAD * 2;
       const rh = H + PAD - this.rimTop;
