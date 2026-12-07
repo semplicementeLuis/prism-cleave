@@ -97,18 +97,18 @@ function trace(ctx: CanvasRenderingContext2D, pts: Pt[], k = 1, ox = 0, oy = 0):
   ctx.closePath();
 }
 
-interface Crystal { x: number; y: number; len: number; a: number; keyLit: number }
+interface Crystal { x: number; y: number; len: number; widthK: number; a: number; keyLit: number }
 
 /**
- * One druse crystal: a short faceted prism seen end-on, a narrow wedge from its base (x, y) on the
- * wall pointing along `a` (towards the hollow's centre). Base width ≈ 40 % of its length, split
+ * One druse crystal: a stubby faceted pyramid from its base (x, y) on the wall, pointing along `a`
+ * (roughly into the hollow). Base width = `widthK` (55–75 %) of its length, split
  * along its axis into a light face (towards the top-left key light) and a dark face. No outline.
  * `keyLit` > 0 adds a 1–2 px key-light spark at the tip (upper-left half of the ring only).
  */
-function crystal(ctx: CanvasRenderingContext2D, c: Crystal, light: string, dark: string, widthK: number): void {
+function crystal(ctx: CanvasRenderingContext2D, c: Crystal, light: string, dark: string): void {
   const ux = Math.cos(c.a), uy = Math.sin(c.a); // inward
   const vx = -uy, vy = ux; // across
-  const hw = c.len * widthK * 0.5;
+  const hw = c.len * c.widthK * 0.5;
   const tx = c.x + ux * c.len, ty = c.y + uy * c.len;
   // which side of the axis faces the key light (from the top-left: direction (−1, −1))
   const litSide = vx * -0.7071 + vy * -0.7071 >= 0 ? 1 : -1;
@@ -178,49 +178,56 @@ function bakeBody(w: number, color: string, dpr: number): HTMLCanvasElement {
   ctx.lineWidth = w * 0.14;
   ctx.stroke();
 
-  // druse: 7–9 clusters of 3–6 faceted crystals along the wall, bare stone between them
+  // druse: a band hugging the wall, packed clusters of stubby crystals base to base, bare stone
+  // between clusters; the inner ~75 % of the radius stays clear so the lit hollow shows
   const rng = mulberry32(seed + 2);
-  const s = w / 200;
   const n = cav.length;
-  const clusters = 7 + Math.floor(rng() * 3);
-  const start = rng() * Math.PI * 2;
+  const rc = (g.rx + g.ry) / 2; // mean cavity radius
   const list: Crystal[] = [];
-  for (let k = 0; k < clusters; k++) {
-    const centre = start + ((k + (rng() - 0.5) * 0.5) / clusters) * Math.PI * 2;
-    const count = 3 + Math.floor(rng() * 4);
-    const span = 0.16 + rng() * 0.1;
-    for (let m = 0; m < count; m++) {
-      const th = centre + (rng() - 0.5) * 2 * span;
-      // base on the wall at angle th (outline sampled by index), sunk a little into the stone
-      const fi = ((((th / (Math.PI * 2)) % 1) + 1) % 1) * n;
-      const i0 = Math.floor(fi) % n, i1 = (i0 + 1) % n, f = fi - Math.floor(fi);
-      const px = cav[i0][0] + (cav[i1][0] - cav[i0][0]) * f;
-      const py = cav[i0][1] + (cav[i1][1] - cav[i0][1]) * f;
+  const wallAt = (th: number): Pt => {
+    const fi = ((((th / (Math.PI * 2)) % 1) + 1) % 1) * n;
+    const i0 = Math.floor(fi) % n, i1 = (i0 + 1) % n, f = fi - Math.floor(fi);
+    return [cav[i0][0] + (cav[i1][0] - cav[i0][0]) * f, cav[i0][1] + (cav[i1][1] - cav[i0][1]) * f];
+  };
+  const start = rng() * Math.PI * 2;
+  let th = start;
+  let idx = 0;
+  while (th < start + Math.PI * 2 - 0.15) {
+    const count = 4 + Math.floor(rng() * 5);
+    const bigA = Math.floor(rng() * count), bigB = rng() < 0.5 ? Math.floor(rng() * count) : -1;
+    for (let m = 0; m < count && th < start + Math.PI * 2 - 0.1; m++) {
+      const big = m === bigA || m === bigB;
+      // ≤ 16 % of the radius; the one or two big ones of a cluster up to 20 %
+      const len = rc * (big ? 0.13 + rng() * 0.07 : 0.06 + rng() * 0.08);
+      const widthK = 0.55 + rng() * 0.2;
+      const [px, py] = wallAt(th);
       const out = Math.atan2(py - g.cy, px - g.cx);
-      const sink = 2 * s;
-      const len = (7 + rng() * 13) * s * (m === 0 ? 1.15 : 1);
-      // upper-left half of the ring catches the star on its tips
       const ul = -(Math.cos(out) + Math.sin(out)) * 0.7071;
       list.push({
-        x: px + Math.cos(out) * sink,
-        y: py + Math.sin(out) * sink,
+        x: px + Math.cos(out) * 1.5,
+        y: py + Math.sin(out) * 1.5,
         len,
-        a: out + Math.PI + (rng() - 0.5) * 0.6,
-        keyLit: ul > 0.15 ? 0.6 + 0.2 * Math.min(1, ul) : 0,
+        widthK,
+        a: out + Math.PI + (rng() - 0.5) * 2 * 0.436, // ±25° off radial: packed, not rays
+        // a key-light spark on at most 1 in 4 crystals, upper-left half of the ring only
+        keyLit: idx % 4 === 0 && ul > 0.15 ? 0.6 + 0.2 * Math.min(1, ul) : 0,
       });
+      idx++;
+      th += (len * widthK * 0.85) / rc; // base to base, slight overlap
     }
+    th += 0.08 + rng() * 0.17; // bare stone between clusters
   }
-  // back (long) crystals first, short ones overlap them in front
+  // back (larger) crystals first, small ones overlap them in front
   list.sort((p, q) => q.len - p.len);
-  const light = mixHex(color, KEY_LIGHT, 0.55);
+  const light = mixHex(color, KEY_LIGHT, 0.35);
   const dark = mixHex(color, STONE_BASE, 0.75);
-  const lightBack = mixHex(light, STONE_BASE, 0.3);
-  const darkBack = mixHex(dark, STONE_BASE, 0.3);
+  const lightBack = mixHex(light, STONE_BASE, 0.25);
+  const darkBack = mixHex(dark, STONE_BASE, 0.25);
   const longest = list.length ? list[0].len : 1;
   ctx.globalAlpha = 0.9; // mid-tones: the fruit stays the brightest thing in the hollow
   for (const c of list) {
     const isBack = c.len > longest * 0.7;
-    crystal(ctx, c, isBack ? lightBack : light, isBack ? darkBack : dark, 0.35 + rng() * 0.1);
+    crystal(ctx, c, isBack ? lightBack : light, isBack ? darkBack : dark);
   }
   ctx.globalAlpha = 1;
   ctx.restore();
