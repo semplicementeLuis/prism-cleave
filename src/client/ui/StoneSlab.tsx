@@ -1,325 +1,238 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { FILL_LIGHT, KEY_LIGHT, STONE_BASE } from '../world/palette.js';
-import { mulberry32 } from '../world/random.js';
-import type { Vec2 } from '../world/rockShape.js';
-import { basaltTexture } from '../world/rockSprite.js';
+import { useEffect, useRef, type RefObject } from 'react';
+import { roughOutline, type Vec2 } from '../world/rockShape.js';
+import { deviceRatio, renderRockSprite } from '../world/rockSprite.js';
 
-let cachedBasaltDataUrl: string | null = null;
-function getBasaltDataUrl(): string {
-  if (cachedBasaltDataUrl !== null) return cachedBasaltDataUrl;
-  if (typeof document === 'undefined') return '';
-  cachedBasaltDataUrl = basaltTexture(256, 0x6eb5).toDataURL('image/png');
-  return cachedBasaltDataUrl;
-}
-
-function ptsToAttr(pts: Vec2[]): string {
-  return pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+export interface RockContourOptions {
+  /** Must match the StoneSlab jag prop. */
+  jag?: number;
+  /** Must match the StoneSlab thickness prop. */
+  thickness?: number;
+  /** Minimum total horizontal breathing room inside the etched groove (px). */
+  grooveGap?: number;
+  /** Upper width cap so rows never feel overly wide in the middle of the slab (px). */
+  maxWidth?: number;
 }
 
 /**
- * Generates a chiseled rectangular basalt slab outline: traces a gently
- * chamfered rectangle and applies deterministic rocky jitter along every edge
- * so corners stay full and never clip header/footer UI text.
+ * Returns true if the viewport point `(clientX, clientY)` falls inside the
+ * superellipse rock silhouette of `tablet`, false if it hits the transparent
+ * outer corners outside the tapered stone border.
  */
-function chiseledSlabOutline(
-  x0: number,
-  y0: number,
-  w: number,
-  h: number,
-  seed: number,
-  jagPx: number,
-  chamfer: number,
-): Vec2[] {
-  const rng = mulberry32(seed);
-  const c = Math.min(chamfer, w * 0.14, h * 0.14);
-  const x1 = x0 + w;
-  const y1 = y0 + h;
+export function isPointInsideStoneSlab(
+  tablet: HTMLElement | null,
+  clientX: number,
+  clientY: number,
+  options: Pick<RockContourOptions, 'jag' | 'thickness'> = {},
+): boolean {
+  if (!tablet) return false;
+  const { jag = 0.028, thickness = 14 } = options;
+  const rect = tablet.getBoundingClientRect();
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  if (x < 0 || x > rect.width || y < 0 || y > rect.height) return false;
 
-  // 8 corner vertices of the chamfered rectangle, clockwise
-  const corners: Vec2[] = [
-    [x0 + c, y0],
-    [x1 - c, y0],
-    [x1, y0 + c],
-    [x1, y1 - c],
-    [x1 - c, y1],
-    [x0 + c, y1],
-    [x0, y1 - c],
-    [x0, y0 + c],
-  ];
+  const pad = 4;
+  const oh = Math.max(12, rect.height - thickness - pad * 2);
+  const ow = Math.max(12, rect.width - pad * 2);
+  const rx = ow / (1 + jag) / 2;
+  const ry = oh / (1 + jag) / 2;
+  const cx = rect.width / 2;
+  const cy = pad + oh / 2;
 
-  const out: Vec2[] = [];
-  for (let e = 0; e < corners.length; e++) {
-    const a = corners[e];
-    const b = corners[(e + 1) % corners.length];
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const len = Math.hypot(dx, dy);
-    if (len < 1) continue;
-
-    // Outward normal for clockwise polygon in screen coords (+Y down)
-    const nx = dy / len;
-    const ny = -dx / len;
-    const tx = dx / len;
-    const ty = dy / len;
-
-    // Short corner chamfers get 1 segment; long edges get chiseled facets every ~44px
-    const steps = len < c * 2.2 ? 1 : Math.max(3, Math.min(11, Math.round(len / 46)));
-    for (let s = 0; s < steps; s++) {
-      const t = s / steps;
-      const isCorner = s === 0;
-      const nAmp = isCorner ? jagPx * 0.55 : jagPx;
-      const nOff = (rng() - 0.5) * 2 * nAmp;
-      const tOff = isCorner ? 0 : (rng() - 0.5) * Math.min(8, (len / steps) * 0.28);
-      out.push([
-        a[0] + dx * t + nx * nOff + tx * tOff,
-        a[1] + dy * t + ny * nOff + ty * tOff,
-      ]);
-    }
-  }
-  return out;
+  const nx = Math.abs(x - cx) / rx;
+  const ny = Math.abs(y - cy) / ry;
+  if (nx > 1 || ny > 1) return false;
+  return Math.pow(nx, 2 / 0.45) + Math.pow(ny, 2 / 0.7) <= 1.04;
 }
 
-interface StoneSlabBackdropProps {
+/**
+ * Dynamically fits `[data-rock-fit]` children inside a `.stone-tablet` to follow
+ * the exact superellipse contour of `roughOutline` — narrower near the tapered top
+ * and bottom, wider through the belly, while staying below `maxWidth`.
+ */
+export function useRockContourLayout(
+  tabletRef: RefObject<HTMLElement | null>,
+  scrollRef: RefObject<HTMLElement | null>,
+  deps: readonly unknown[],
+  options: RockContourOptions = {},
+): void {
+  const { jag = 0.026, thickness = 13, grooveGap = 28, maxWidth = 304 } = options;
+
+  useEffect(() => {
+    const tablet = tabletRef.current;
+    if (!tablet) return;
+
+    let rafId = 0;
+
+    const update = () => {
+      rafId = 0;
+      const tabletRect = tablet.getBoundingClientRect();
+      const vw = tabletRect.width;
+      const vh = tabletRect.height;
+      if (vw < 40 || vh < 40) return;
+
+      const pad = 4;
+      const oh = Math.max(12, vh - thickness - pad * 2);
+      const ow = Math.max(12, vw - pad * 2);
+      const outlineW = ow / (1 + jag);
+      const outlineH = oh / (1 + jag);
+      const cy = pad + oh / 2;
+      const grooveInset = Math.min(14, Math.max(8, Math.min(vw, vh) * 0.035));
+      const innerW = Math.max(8, outlineW - grooveInset * 2);
+      const innerH = Math.max(8, outlineH - grooveInset * 2);
+      const capW = Math.min(maxWidth, innerW - grooveGap);
+
+      const items = tablet.querySelectorAll<HTMLElement>('[data-rock-fit]');
+      items.forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.height === 0) return;
+        // Sample the narrower of top/bottom edges so corners never touch the tapered groove
+        const yTop = r.top - tabletRect.top;
+        const yBot = r.bottom - tabletRect.top;
+        const u = Math.min(
+          0.94,
+          Math.max(Math.abs(yTop - cy), Math.abs(yBot - cy)) / (innerH / 2),
+        );
+        const widthFactor = Math.pow(Math.max(0.06, 1 - Math.pow(u, 2 / 0.7)), 0.45 / 2);
+        const contourW = innerW * widthFactor - grooveGap;
+        const targetW = Math.max(150, Math.min(capW, contourW));
+        el.style.width = `${Math.round(targetW)}px`;
+      });
+    };
+
+    const schedule = () => {
+      if (!rafId) rafId = requestAnimationFrame(update);
+    };
+
+    update();
+
+    const ro = new ResizeObserver(schedule);
+    ro.observe(tablet);
+
+    const scroller = scrollRef.current;
+    if (scroller) scroller.addEventListener('scroll', schedule, { passive: true });
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      ro.disconnect();
+      if (scroller) scroller.removeEventListener('scroll', schedule);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jag, thickness, grooveGap, maxWidth, ...deps]);
+}
+
+export interface StoneSlabProps {
+  /** Deterministic PRNG seed for the rough rock silhouette. */
   seed: number;
+  /** Edge jaggedness (e.g. 0.03–0.06). */
+  jag?: number;
+  /** Number of vertices around the rock perimeter. */
+  points?: number;
+  /** Extruded 3D stone thickness at the bottom edge (CSS px). */
   thickness?: number;
-  jagPx?: number;
-  chamfer?: number;
-  bevelInset?: number;
+  /** Draw a subtle engraved inner hairline following the stone contour. */
+  etchedBorder?: boolean;
+  /** Optional subtle lavender mineral vein. */
+  vein?: boolean;
   className?: string;
 }
 
+function tracePoly(ctx: CanvasRenderingContext2D, pts: Vec2[]): void {
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.closePath();
+}
+
 /**
- * Procedural chiseled basalt stone slab SVG backdrop that matches the canvas
- * rockSprite aesthetic (jagged chiseled stone perimeter, extruded underside
- * catching purple geode fill light, speckled basalt grain, key-light rim, and
- * subtle inner facet bevels). Automatically tracks its container's size.
+ * Procedural dark basalt slab background rendered with the exact same `renderRockSprite`
+ * pipeline used by the floating title slab, geode cards, and HUD stones.
  */
-export function StoneSlabBackdrop({
+export function StoneSlab({
   seed,
+  jag = 0.032,
+  points = 44,
   thickness = 12,
-  jagPx = 4.5,
-  chamfer = 12,
-  bevelInset = 8,
-  className,
-}: StoneSlabBackdropProps) {
-  const uid = useId().replace(/:/g, '');
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  etchedBorder = false,
+  vein = false,
+  className = '',
+}: StoneSlabProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const parent = canvas.parentElement;
+    if (!parent) return;
 
-    const measure = () => {
-      const rect = el.getBoundingClientRect();
-      const w = Math.round(rect.width);
-      const h = Math.round(rect.height);
-      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    const draw = (w: number, h: number) => {
+      const vw = Math.round(w);
+      const vh = Math.round(h);
+      if (vw < 16 || vh < 16) return;
+
+      const dpr = deviceRatio();
+      const pad = 4;
+      const oh = Math.max(12, vh - thickness - pad * 2);
+      const ow = Math.max(12, vw - pad * 2);
+      const outline = {
+        cx: vw / 2,
+        cy: pad + oh / 2,
+        w: ow / (1 + jag),
+        h: oh / (1 + jag),
+        seed,
+        jag,
+        points,
+      };
+
+      const sprite = renderRockSprite({ vw, vh, thickness, outline, vein }, dpr);
+      canvas.width = sprite.canvas.width;
+      canvas.height = sprite.canvas.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(sprite.canvas, 0, 0);
+
+      if (etchedBorder) {
+        const inset = Math.min(14, Math.max(8, Math.min(vw, vh) * 0.035));
+        const innerPts = roughOutline({
+          ...outline,
+          w: Math.max(8, outline.w - inset * 2),
+          h: Math.max(8, outline.h - inset * 2),
+          jag: jag * 0.65,
+        });
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.lineJoin = 'round';
+        // Lower-right lit lip of the carved groove
+        ctx.save();
+        ctx.translate(0.7, 0.8);
+        tracePoly(ctx, innerPts);
+        ctx.strokeStyle = 'rgba(224, 232, 255, 0.13)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+        // Dark chiseled groove
+        tracePoly(ctx, innerPts);
+        ctx.strokeStyle = 'rgba(4, 3, 8, 0.62)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.restore();
+      }
     };
 
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    const rect = parent.getBoundingClientRect();
+    draw(rect.width, rect.height);
 
-  const grainUrl = useMemo(() => getBasaltDataUrl(), []);
-
-  const geom = useMemo(() => {
-    const { w, h } = size;
-    if (w < 24 || h < 24) return null;
-
-    // Leave outer margin so jagged peaks + extruded bottom never clip.
-    const padX = Math.ceil(jagPx) + 3;
-    const padTop = Math.ceil(jagPx) + 3;
-    const padBottom = Math.ceil(jagPx) + thickness + 3;
-
-    const rockW = Math.max(16, w - padX * 2);
-    const rockH = Math.max(16, h - padTop - padBottom);
-    const cx = w / 2;
-    const cy = padTop + rockH / 2;
-
-    const top = chiseledSlabOutline(padX, padTop, rockW, rockH, seed, jagPx, chamfer);
-    const side: Vec2[] = top.map(([x, y]) => [x, y + thickness]);
-
-    // Inner chiseled bevel polygon (inset uniformly along local inward normal)
-    const inner: Vec2[] = top.map(([x, y], i) => {
-      const prev = top[(i - 1 + top.length) % top.length];
-      const next = top[(i + 1) % top.length];
-      // Average inward normal of adjacent edges
-      const e1x = x - prev[0];
-      const e1y = y - prev[1];
-      const l1 = Math.hypot(e1x, e1y) || 1;
-      const e2x = next[0] - x;
-      const e2y = next[1] - y;
-      const l2 = Math.hypot(e2x, e2y) || 1;
-      // Inward normal for clockwise polygon in screen coords is (-dy, dx)
-      const inx = (-e1y / l1 - e2y / l2) * 0.5;
-      const iny = (e1x / l1 + e2x / l2) * 0.5;
-      const il = Math.hypot(inx, iny) || 1;
-      return [x + (inx / il) * bevelInset, y + (iny / il) * bevelInset];
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      draw(width, height);
     });
+    observer.observe(parent);
+    return () => observer.disconnect();
+  }, [seed, jag, points, thickness, etchedBorder, vein]);
 
-    // Side quads for extruded basalt edge
-    const sideQuads = top.map((p, i) => {
-      const j = (i + 1) % top.length;
-      return ptsToAttr([p, top[j], side[j], side[i]]);
-    });
-
-    // Subtle facet connector ridges between outer and inner bevel
-    const ridges: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
-    const stride = Math.max(3, Math.floor(top.length / 10));
-    for (let i = 0; i < top.length; i += stride) {
-      ridges.push({
-        x1: top[i][0],
-        y1: top[i][1],
-        x2: inner[i][0],
-        y2: inner[i][1],
-      });
-    }
-
-    return {
-      w,
-      h,
-      cx,
-      cy,
-      topAttr: ptsToAttr(top),
-      sideAttr: ptsToAttr(side),
-      innerAttr: ptsToAttr(inner),
-      sideQuads,
-      ridges,
-    };
-  }, [size, seed, thickness, jagPx, chamfer, bevelInset]);
-
-  const clipId = `stone-clip-${uid}`;
-  const sideGradId = `stone-side-${uid}`;
-  const vigGradId = `stone-vig-${uid}`;
-  const fillGradId = `stone-fill-${uid}`;
-  const keyGradId = `stone-key-${uid}`;
-  const bevelGradId = `stone-bevel-${uid}`;
-  const grainPatId = `stone-grain-${uid}`;
-
-  return (
-    <div ref={hostRef} className={`stone-slab-bg ${className ?? ''}`} aria-hidden="true">
-      {geom && (
-        <svg
-          className="stone-slab-svg"
-          width={geom.w}
-          height={geom.h}
-          viewBox={`0 0 ${geom.w} ${geom.h}`}
-          preserveAspectRatio="none"
-        >
-          <defs>
-            <clipPath id={clipId}>
-              <polygon points={geom.topAttr} />
-            </clipPath>
-
-            <linearGradient id={sideGradId} x1="0" y1="0.35" x2="0" y2="1">
-              <stop offset="0%" stopColor="#0b0910" />
-              <stop offset="55%" stopColor="#1d152a" />
-              <stop offset="100%" stopColor="#4c38a3" />
-            </linearGradient>
-
-            <radialGradient id={vigGradId} cx="0.28" cy="0.14" r="0.95">
-              <stop offset="0%" stopColor="rgba(223, 232, 255, 0.05)" />
-              <stop offset="55%" stopColor="rgba(0, 0, 0, 0.14)" />
-              <stop offset="100%" stopColor="rgba(0, 0, 0, 0.62)" />
-            </radialGradient>
-
-            <linearGradient id={fillGradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="58%" stopColor={FILL_LIGHT} stopOpacity="0" />
-              <stop offset="100%" stopColor={FILL_LIGHT} stopOpacity="0.2" />
-            </linearGradient>
-
-            <linearGradient id={keyGradId} x1="0" y1="0" x2="0.8" y2="1">
-              <stop offset="0%" stopColor={KEY_LIGHT} stopOpacity="0.65" />
-              <stop offset="42%" stopColor={KEY_LIGHT} stopOpacity="0.18" />
-              <stop offset="100%" stopColor={FILL_LIGHT} stopOpacity="0.26" />
-            </linearGradient>
-
-            <linearGradient id={bevelGradId} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor={KEY_LIGHT} stopOpacity="0.22" />
-              <stop offset="55%" stopColor={KEY_LIGHT} stopOpacity="0.06" />
-              <stop offset="100%" stopColor={FILL_LIGHT} stopOpacity="0.16" />
-            </linearGradient>
-
-            {grainUrl && (
-              <pattern
-                id={grainPatId}
-                width="256"
-                height="256"
-                patternUnits="userSpaceOnUse"
-              >
-                <image href={grainUrl} width="256" height="256" />
-              </pattern>
-            )}
-          </defs>
-
-          {/* 1. Extruded basalt side walls */}
-          <g fill={`url(#${sideGradId})`} stroke={`url(#${sideGradId})`} strokeWidth="0.7" strokeLinejoin="round">
-            {geom.sideQuads.map((pts, i) => (
-              <polygon key={i} points={pts} />
-            ))}
-          </g>
-
-          {/* 2. Geode violet underside rim glow */}
-          <polygon
-            points={geom.sideAttr}
-            fill="none"
-            stroke="rgba(155, 120, 255, 0.48)"
-            strokeWidth="1.15"
-            strokeLinejoin="round"
-          />
-
-          {/* 3. Top basalt slab face (clipped) */}
-          <g clipPath={`url(#${clipId})`}>
-            <rect x="0" y="0" width={geom.w} height={geom.h} fill={STONE_BASE} />
-            {grainUrl && (
-              <rect
-                x="0"
-                y="0"
-                width={geom.w}
-                height={geom.h}
-                fill={`url(#${grainPatId})`}
-                opacity="0.45"
-                style={{ mixBlendMode: 'screen' }}
-              />
-            )}
-            <rect x="0" y="0" width={geom.w} height={geom.h} fill={`url(#${vigGradId})`} />
-            <rect x="0" y="0" width={geom.w} height={geom.h} fill={`url(#${fillGradId})`} />
-
-            {/* Subtle chiseled inner facet bevel */}
-            <polygon
-              points={geom.innerAttr}
-              fill="none"
-              stroke={`url(#${bevelGradId})`}
-              strokeWidth="0.9"
-              strokeLinejoin="round"
-            />
-            {geom.ridges.map((r, i) => (
-              <line
-                key={i}
-                x1={r.x1}
-                y1={r.y1}
-                x2={r.x2}
-                y2={r.y2}
-                stroke="rgba(223, 232, 255, 0.12)"
-                strokeWidth="0.8"
-              />
-            ))}
-          </g>
-
-          {/* 4. Crisp top-left key-light outer rim */}
-          <polygon
-            points={geom.topAttr}
-            fill="none"
-            stroke={`url(#${keyGradId})`}
-            strokeWidth="1.25"
-            strokeLinejoin="round"
-          />
-        </svg>
-      )}
-    </div>
-  );
+  return <canvas ref={canvasRef} className={`stone-slab-canvas ${className}`.trim()} aria-hidden="true" />;
 }

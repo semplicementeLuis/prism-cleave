@@ -7,11 +7,8 @@ import {
 } from '../../shared/leaderboard.js';
 import { FEEDBACK_CALIBRATED } from '../../shared/protocol.js';
 import { SoundEngine } from '../audio/soundEngine.js';
-import {
-  computeClassicGameOverLayout,
-  FruitNinjaEngine,
-} from '../games/fruitNinja/engine.js';
-import { StoneSlabBackdrop } from '../ui/StoneSlab.js';
+import { FruitNinjaEngine, computeClassicGameOverLayout } from '../games/fruitNinja/engine.js';
+import { StoneSlab, isPointInsideStoneSlab, useRockContourLayout } from '../ui/StoneSlab.js';
 import { isTap } from '../games/fruitNinja/hud/pausePebble.js';
 import { FruitNinjaRenderer } from '../games/fruitNinja/renderer.js';
 import { Fruit3DRenderer } from '../games/fruitNinja/renderer3d.js';
@@ -65,6 +62,10 @@ export function HostPage() {
   const mouseDownRef = useRef(false);
   const rendererRef = useRef<FruitNinjaRenderer | null>(null);
   const pebbleDownRef = useRef<{ x: number; y: number } | null>(null);
+  const dockTabletRef = useRef<HTMLElement | null>(null);
+  const dockBodyRef = useRef<HTMLDivElement | null>(null);
+  const modalTabletRef = useRef<HTMLDivElement | null>(null);
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
 
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
   const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
@@ -87,11 +88,9 @@ export function HostPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedRecord, setSavedRecord] = useState<{ entryId: string; rank: number } | null>(null);
   const [muted, setMuted] = useState<boolean>(false);
+  const [viewportWidth, setViewportWidth] = useState<number>(() => window.innerWidth);
   const [tuning, setTuning] = useState<TuningConfig>({ ...DEFAULT_TUNING });
   const [hud, setHud] = useState<GameHudSnapshot | null>(null);
-  const [viewportWidth, setViewportWidth] = useState<number>(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1280,
-  );
   const [readout, setReadout] = useState<LiveSensorReadout>({
     yawDeg: 0,
     pitchDeg: 0,
@@ -490,11 +489,6 @@ export function HostPage() {
           ? 'Mouse'
           : 'In attesa';
 
-  const classicGameOverLayout = useMemo(
-    () => computeClassicGameOverLayout(viewportWidth),
-    [viewportWidth],
-  );
-
   const projectedClassicRank = useMemo(() => {
     if (!hud || hud.mode !== 'classic' || hud.score <= 0) return null;
     let rank = 1;
@@ -545,6 +539,30 @@ export function HostPage() {
     }
   };
 
+  const classicDockStyle = useMemo(() => {
+    const layout = computeClassicGameOverLayout(viewportWidth);
+    if (!layout.docked) return undefined;
+    const left = Math.min(
+      viewportWidth - layout.dockWidth - 22,
+      Math.max(layout.dockLeft, Math.round(viewportWidth * 0.66)),
+    );
+    return { left: `${left}px`, right: 'auto', width: `${layout.dockWidth}px` };
+  }, [viewportWidth]);
+
+  useRockContourLayout(
+    dockTabletRef,
+    dockBodyRef,
+    [showLanding, hud?.phase, hud?.mode, hud?.score, savedRecord, leaderboardEntries, viewportWidth],
+    { jag: 0.026, thickness: 13, grooveGap: 28, maxWidth: 286 },
+  );
+
+  useRockContourLayout(
+    modalTabletRef,
+    modalBodyRef,
+    [showLanding, showLeaderboard, leaderboardEntries],
+    { jag: 0.028, thickness: 14, grooveGap: 32, maxWidth: 344 },
+  );
+
   return (
     <div className="host-root">
       {/* Layer 1: Obsidian Prism Vault Background & Mode Pedestals */}
@@ -561,7 +579,7 @@ export function HostPage() {
         onPointerLeave={() => handleCanvasPointerUp()}
       />
 
-      {/* Dedicated Bottom-Right Hall of Fame Stone Plaque */}
+      {/* Dedicated Bottom-Right Carved Stone Leaderboard Plaque */}
       {!showLanding && hud?.phase === 'menu' && (
         <button
           type="button"
@@ -572,16 +590,10 @@ export function HostPage() {
           }}
           title="Apri Classifica Globale (tasto L)"
         >
-          <StoneSlabBackdrop
-            seed={0x7a31}
-            thickness={8}
-            jagPx={3.2}
-            chamfer={9}
-            bevelInset={6}
-          />
+          <StoneSlab seed={73} jag={0.055} points={28} thickness={11} />
           <span className="plaque-inner">
             <span className="plaque-emblem" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <svg width="22" height="22" viewBox="0 0 16 16" fill="none">
                 <path
                   d="M4.5 2.5h7v3.4a3.5 3.5 0 0 1-7 0V2.5Z"
                   stroke="currentColor"
@@ -597,14 +609,14 @@ export function HostPage() {
               </svg>
             </span>
             <span className="plaque-copy">
-              <span className="plaque-eyebrow">CLASSIFICA GLOBALE</span>
+              <span className="plaque-eyebrow">CLASSIFICA</span>
               <span className="plaque-champion">
                 {leaderboardEntries[0]
-                  ? `✦ #1 ${leaderboardEntries[0].name} · ${leaderboardEntries[0].score} PT`
-                  : 'Podio Modalità Classica'}
+                  ? `#1 ${leaderboardEntries[0].name} · ${leaderboardEntries[0].score} PT`
+                  : 'Podio Classica'}
               </span>
             </span>
-            <kbd className="kbd-micro plaque-kbd">L</kbd>
+            <span className="plaque-kbd" aria-hidden="true">L</span>
           </span>
         </button>
       )}
@@ -645,68 +657,37 @@ export function HostPage() {
         </div>
       )}
 
-      {/* Classic Game Over: Chiseled Basalt Leaderboard Slab beside the two cards */}
+      {/* Classic Game Over: Right-Hand Carved Stone Leaderboard with inline Record Save */}
       {!showLanding && hud?.phase === 'gameover' && hud.mode === 'classic' && (
         <aside
-          className="gameover-leaderboard-dock"
+          ref={dockTabletRef}
+          className="gameover-leaderboard-dock stone-tablet"
+          style={classicDockStyle}
           aria-label="Classifica Globale Modalità Classica"
-          style={
-            classicGameOverLayout.docked
-              ? {
-                  left: `${classicGameOverLayout.dockLeft}px`,
-                  right: 'auto',
-                  width: `${classicGameOverLayout.dockWidth}px`,
-                }
-              : undefined
-          }
         >
-          <StoneSlabBackdrop
-            seed={0x4c19}
-            thickness={12}
-            jagPx={4.5}
-            chamfer={13}
-            bevelInset={8}
-          />
-          <div className="stone-slab-inner dock-slab-inner">
+          <StoneSlab seed={57} jag={0.026} points={48} thickness={13} etchedBorder />
+          <div className="stone-tablet-inner">
             <div className="leaderboard-header dock-header">
-              <div className="leaderboard-heading">
-                <div className="leaderboard-eyebrow">MODALITÀ CLASSICA</div>
-                <h2 className="leaderboard-title dock-title">CLASSIFICA</h2>
-              </div>
-              <button
-                type="button"
-                className="leaderboard-refresh-btn"
-                onClick={() => void refreshLeaderboard()}
-                disabled={leaderboardLoading}
-              >
-                {leaderboardLoading ? '...' : 'AGGIORNA'}
-              </button>
+              <h2 className="leaderboard-title dock-title">CLASSIFICA</h2>
             </div>
 
             {hud.score > 0 && (
-              <div className="dock-save-box">
+              <div className="dock-save-box" data-rock-fit>
                 {savedRecord ? (
                   <div className="record-saved-row">
                     <span className="record-saved-badge">
                       <span className="record-diamond" />
-                      Salvato · #{savedRecord.rank} in Classifica
+                      Salvato · #{savedRecord.rank}
                     </span>
                   </div>
                 ) : (
                   <>
                     <div className="dock-save-meta">
-                      <span className="dock-save-label">Salva il tuo punteggio</span>
-                      <div className="dock-save-pills">
-                        {projectedClassicRank !== null && (
-                          <span
-                            className={`record-rank-pill dock-rank-pill ${projectedClassicRank <= 3 ? 'record-rank-pill-top' : ''}`}
-                            title="Posizione stimata in classifica globale"
-                          >
-                            {projectedClassicRank === 1 ? '✦ #1' : `#${projectedClassicRank}`}
-                          </span>
-                        )}
-                        <span className="dock-score-pill">{hud.score} PT</span>
-                      </div>
+                      <span className="dock-save-label">Salva punteggio</span>
+                      <span className="dock-save-summary">
+                        {projectedClassicRank !== null ? `#${projectedClassicRank} · ` : ''}
+                        <strong>{hud.score}</strong> pt
+                      </span>
                     </div>
                     <form className="dock-save-form" onSubmit={handleSaveClassicRecord}>
                       <input
@@ -727,7 +708,7 @@ export function HostPage() {
                         className="record-save-btn"
                         disabled={savingRecord || !sanitizePlayerName(playerName)}
                       >
-                        {savingRecord ? '...' : 'SALVA'}
+                        {savingRecord ? '...' : 'Salva'}
                       </button>
                     </form>
                   </>
@@ -736,16 +717,16 @@ export function HostPage() {
               </div>
             )}
 
-            <div className="leaderboard-body dock-body">
+            <div ref={dockBodyRef} className="leaderboard-body dock-body">
               {leaderboardLoading && leaderboardEntries.length === 0 ? (
-                <div className="leaderboard-empty">Caricamento classifica...</div>
+                <div className="leaderboard-empty">Caricamento...</div>
               ) : leaderboardError && leaderboardEntries.length === 0 ? (
                 <div className="leaderboard-empty">{leaderboardError}</div>
               ) : leaderboardEntries.length === 0 ? (
                 <div className="leaderboard-empty">
                   <div className="leaderboard-empty-diamond" />
-                  <strong>Nessun record salvato</strong>
-                  <span>Inserisci il tuo nome qui sopra per inaugurare il podio.</span>
+                  <strong>Nessun record</strong>
+                  <span>Inserisci il tuo nome qui sopra.</span>
                 </div>
               ) : (
                 <ol className="leaderboard-list">
@@ -763,6 +744,7 @@ export function HostPage() {
                     return (
                       <li
                         key={entry.id}
+                        data-rock-fit
                         className={`leaderboard-row ${rank <= 3 ? `leaderboard-row-top${rank}` : ''} ${isRecent ? 'leaderboard-row-highlight' : ''}`}
                       >
                         <span className={`rank-badge ${rankClass}`}>
@@ -775,12 +757,12 @@ export function HostPage() {
                           </div>
                           <span className="leaderboard-meta">
                             {entry.fruitsSliced} {entry.fruitsSliced === 1 ? 'frutto' : 'frutti'}
-                            {entry.maxCombo >= 3 ? ` · Combo ${entry.maxCombo}x` : ''}
+                            {entry.maxCombo >= 3 ? ` · ${entry.maxCombo}x` : ''}
                           </span>
                         </div>
                         <div className="leaderboard-score">
                           <strong>{entry.score}</strong>
-                          <span>PT</span>
+                          <span>pt</span>
                         </div>
                       </li>
                     );
@@ -789,59 +771,99 @@ export function HostPage() {
               )}
             </div>
 
-            <div className="leaderboard-footer dock-footer">
+            <div className="leaderboard-footer">
               <span>
-                {leaderboardTotal > 0
-                  ? `${leaderboardTotal} ${leaderboardTotal === 1 ? 'record salvato' : 'record salvati'}`
-                  : 'Pronto per il primo record'}
+                {leaderboardTotal > 0 ? `${leaderboardTotal} record` : 'Nessun record'}
               </span>
+              <span className="leaderboard-footer-dot" aria-hidden="true">·</span>
+              <button
+                type="button"
+                className="leaderboard-refresh-btn"
+                onClick={() => void refreshLeaderboard()}
+                disabled={leaderboardLoading}
+              >
+                {leaderboardLoading ? 'Aggiorno...' : 'Aggiorna'}
+              </button>
             </div>
           </div>
         </aside>
       )}
 
-      {/* Global Classic Leaderboard Stone Modal */}
+      {/* Global Classic Leaderboard Carved Stone Modal */}
       {showLeaderboard && !showLanding && (
         <div
           className="leaderboard-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label="Classifica Globale Modalità Classica"
-          onClick={closeLeaderboard}
+          onPointerDown={(e) => {
+            if (!isPointInsideStoneSlab(modalTabletRef.current, e.clientX, e.clientY, { jag: 0.028, thickness: 14 })) {
+              closeLeaderboard();
+            }
+          }}
         >
-          <div className="leaderboard-modal" onClick={(e) => e.stopPropagation()}>
-            <StoneSlabBackdrop
-              seed={0x9e3b}
-              thickness={14}
-              jagPx={5}
-              chamfer={15}
-              bevelInset={9}
-            />
-            <div className="stone-slab-inner modal-slab-inner">
+          <div
+            ref={modalTabletRef}
+            className="leaderboard-modal stone-tablet"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <StoneSlab seed={63} jag={0.028} points={46} thickness={14} etchedBorder />
+            <div className="stone-tablet-inner">
               <div className="leaderboard-header">
-                <div className="leaderboard-heading">
-                  <div className="leaderboard-eyebrow">MODALITÀ CLASSICA</div>
-                  <h2 className="leaderboard-title">CLASSIFICA GLOBALE</h2>
-                </div>
+                <h2 className="leaderboard-title">CLASSIFICA</h2>
                 <button
+                  type="button"
                   className="btn-close leaderboard-close"
                   onClick={closeLeaderboard}
                   aria-label="Chiudi classifica"
                 >
-                  ×
+                  <svg className="leaderboard-close-svg" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                    {/* Lower-right lit stone lip */}
+                    <path
+                      d="M9.5 3.8 L23.5 4.8 L29.2 10.6 L28.4 22.8 L22.6 28.6 L9.4 27.8 L3.8 21.4 L4.6 10.2 Z"
+                      transform="translate(0.8 0.9)"
+                      stroke="rgba(224, 232, 255, 0.16)"
+                      strokeWidth="1.1"
+                      strokeLinejoin="round"
+                    />
+                    {/* Chiseled stone recess */}
+                    <path
+                      className="leaderboard-close-cavity"
+                      d="M9.5 3.8 L23.5 4.8 L29.2 10.6 L28.4 22.8 L22.6 28.6 L9.4 27.8 L3.8 21.4 L4.6 10.2 Z"
+                      fill="rgba(6, 5, 11, 0.56)"
+                      stroke="rgba(4, 3, 8, 0.88)"
+                      strokeWidth="1.2"
+                      strokeLinejoin="round"
+                    />
+                    {/* Engraved X */}
+                    <path
+                      d="M12.2 12.2 L19.8 19.8 M19.8 12.2 L12.2 19.8"
+                      stroke="rgba(4, 3, 8, 0.9)"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      transform="translate(0 -0.7)"
+                    />
+                    <path
+                      className="leaderboard-close-mark"
+                      d="M12.2 12.2 L19.8 19.8 M19.8 12.2 L12.2 19.8"
+                      stroke="currentColor"
+                      strokeWidth="1.65"
+                      strokeLinecap="round"
+                    />
+                  </svg>
                 </button>
               </div>
 
-              <div className="leaderboard-body">
+              <div ref={modalBodyRef} className="leaderboard-body">
                 {leaderboardLoading && leaderboardEntries.length === 0 ? (
-                  <div className="leaderboard-empty">Caricamento classifica...</div>
+                  <div className="leaderboard-empty">Caricamento...</div>
                 ) : leaderboardError && leaderboardEntries.length === 0 ? (
                   <div className="leaderboard-empty">{leaderboardError}</div>
                 ) : leaderboardEntries.length === 0 ? (
                   <div className="leaderboard-empty">
                     <div className="leaderboard-empty-diamond" />
-                    <strong>Nessun record ancora salvato</strong>
-                    <span>Completa una partita in Classica e inserisci il tuo nome per inaugurare il podio.</span>
+                    <strong>Nessun record</strong>
+                    <span>Completa una partita in Classica per inaugurare la classifica.</span>
                   </div>
                 ) : (
                   <ol className="leaderboard-list">
@@ -859,6 +881,7 @@ export function HostPage() {
                       return (
                         <li
                           key={entry.id}
+                          data-rock-fit
                           className={`leaderboard-row ${rank <= 3 ? `leaderboard-row-top${rank}` : ''} ${isRecent ? 'leaderboard-row-highlight' : ''}`}
                         >
                           <span className={`rank-badge ${rankClass}`}>
@@ -867,16 +890,16 @@ export function HostPage() {
                           <div className="leaderboard-player">
                             <div className="leaderboard-name-line">
                               <span className="leaderboard-name">{entry.name}</span>
-                              {isRecent && <span className="leaderboard-you-tag">NUOVO</span>}
+                              {isRecent && <span className="leaderboard-you-tag">TU</span>}
                             </div>
                             <span className="leaderboard-meta">
                               {entry.fruitsSliced} {entry.fruitsSliced === 1 ? 'frutto' : 'frutti'}
-                              {entry.maxCombo >= 3 ? ` · Combo ${entry.maxCombo}x` : ''}
+                              {entry.maxCombo >= 3 ? ` · ${entry.maxCombo}x` : ''}
                             </span>
                           </div>
                           <div className="leaderboard-score">
                             <strong>{entry.score}</strong>
-                            <span>PT</span>
+                            <span>pt</span>
                           </div>
                         </li>
                       );
@@ -887,17 +910,16 @@ export function HostPage() {
 
               <div className="leaderboard-footer">
                 <span>
-                  {leaderboardTotal > 0
-                    ? `${leaderboardTotal} ${leaderboardTotal === 1 ? 'record salvato' : 'record salvati'}`
-                    : 'Pronto per il primo record'}
+                  {leaderboardTotal > 0 ? `${leaderboardTotal} record` : 'Nessun record'}
                 </span>
+                <span className="leaderboard-footer-dot" aria-hidden="true">·</span>
                 <button
                   type="button"
                   className="leaderboard-refresh-btn"
                   onClick={() => void refreshLeaderboard()}
                   disabled={leaderboardLoading}
                 >
-                  {leaderboardLoading ? 'AGGIORNO...' : 'AGGIORNA'}
+                  {leaderboardLoading ? 'Aggiorno...' : 'Aggiorna'}
                 </button>
               </div>
             </div>
