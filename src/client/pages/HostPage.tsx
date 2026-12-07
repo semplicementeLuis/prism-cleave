@@ -8,7 +8,17 @@ import {
 import { FEEDBACK_CALIBRATED } from '../../shared/protocol.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { FruitNinjaEngine } from '../games/fruitNinja/engine.js';
-import { gameOverDock, PLAQUE_H, PLAQUE_W } from '../games/fruitNinja/layout.js';
+import {
+  computeLandingLayout,
+  gameOverDock,
+  LANDING_SLAB_EXP,
+  LANDING_SLAB_JAG,
+  LANDING_SLAB_THICK,
+  PLAQUE_H,
+  PLAQUE_W,
+  type Box,
+} from '../games/fruitNinja/layout.js';
+import { landingPlateMessage, landingQrState, landingStatus } from '../ui/landingModel.js';
 import { StoneSlab, isPointInsideStoneSlab, useRockContourLayout } from '../ui/StoneSlab.js';
 import { isTap } from '../games/fruitNinja/hud/pausePebble.js';
 import { audioPebbleBox, audioPebbleSlot, mouseLabelVisible } from '../games/fruitNinja/hud/audioPebble.js';
@@ -60,6 +70,14 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
 
 /** The plaque box the layout reserves (single source: layout.ts), as CSS variables. */
 const PLAQUE_SIZE_STYLE = { '--plaque-h': `${PLAQUE_H}px`, '--plaque-max-w': `${PLAQUE_W}px` } as React.CSSProperties;
+
+/** Absolute CSS box from a layout box (optionally relative to a parent box origin). */
+function boxStyle(b: Box, ox = 0, oy = 0): React.CSSProperties {
+  return { left: `${b.left - ox}px`, top: `${b.top - oy}px`, width: `${b.right - b.left}px`, height: `${b.bottom - b.top}px` };
+}
+
+/** Grace for the first socket attempt before the landing says the server can't be reached. */
+const SERVER_GRACE_MS = 3000;
 
 /** Place the menu plaque under the cards (top + scale from the engine's card layout). DOM only. */
 function applyPlaque(el: HTMLElement, p: { top: number; scale: number } | null): void {
@@ -148,7 +166,8 @@ export function HostPage() {
 
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
   const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
-  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [qr, setQr] = useState<{ url: string; dataUrl: string; failed: boolean }>({ url: '', dataUrl: '', failed: false });
+  const [serverGrace, setServerGrace] = useState<boolean>(false);
   const [showQrModal, setShowQrModal] = useState<boolean>(false);
   const [showSettings, setShowSettings] = useState<boolean>(false);
   const [showLeaderboard, setShowLeaderboard] = useState<boolean>(false);
@@ -280,14 +299,39 @@ export function HostPage() {
 
   useEffect(() => {
     if (!controllerUrl) return;
+    let cancelled = false;
+    // dark modules on a transparent ground: the quartz plate is the light, the plate padding the quiet zone
     QRCode.toDataURL(controllerUrl, {
-      width: 260,
-      margin: 2,
-      color: { dark: '#09090b', light: '#ffffff' },
+      width: 512,
+      margin: 0,
+      color: { dark: '#0b0912ff', light: '#00000000' },
     })
-      .then(setQrDataUrl)
-      .catch(() => {});
+      .then((dataUrl) => {
+        if (!cancelled) setQr({ url: controllerUrl, dataUrl, failed: false });
+      })
+      .catch(() => {
+        if (!cancelled) setQr({ url: controllerUrl, dataUrl: '', failed: true });
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [controllerUrl]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setServerGrace(true), SERVER_GRACE_MS);
+    return () => window.clearTimeout(id);
+  }, []);
+
+  const qrState = landingQrState({
+    wsConnected: telemetry.wsConnected,
+    roomId: telemetry.roomId,
+    qrDataUrl: qr.url === controllerUrl ? qr.dataUrl : '',
+    qrFailed: qr.url === controllerUrl && qr.failed,
+    graceOver: serverGrace,
+  });
+  const landingStatusLine = landingStatus(qrState, telemetry.controllerConnected);
+  const plateMessage = landingPlateMessage(qrState);
+  const landingLayout = useMemo(() => computeLandingLayout(viewportWidth, viewportHeight), [viewportWidth, viewportHeight]);
 
   useEffect(() => {
     const sound = new SoundEngine();
@@ -365,11 +409,15 @@ export function HostPage() {
     const canvas = canvasRef.current;
     const bgCtx = bgCanvas?.getContext('2d', { alpha: false }) ?? null;
     const fgCtx = canvas?.getContext('2d') ?? null;
+    let viewW = window.innerWidth;
+    let viewH = window.innerHeight;
     const handleResize = () => {
       if (!canvas || !bgCanvas) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const w = window.innerWidth;
       const h = window.innerHeight;
+      viewW = w;
+      viewH = h;
       for (const [c, c2d] of [
         [bgCanvas, bgCtx],
         [canvas, fgCtx],
@@ -460,6 +508,7 @@ export function HostPage() {
 
     let rafId = 0;
     let lastMs = performance.now();
+    let overlayClear = false;
     const frame = (nowMs: number) => {
       const dtSec = (nowMs - lastMs) * 0.001;
       lastMs = nowMs;
@@ -473,6 +522,14 @@ export function HostPage() {
         renderer.renderOverlay(fgCtx, scene);
         // the DOM plaque moves in the same frame as the cards it hugs
         if (plaqueRef.current) applyPlaque(plaqueRef.current, engine.getMenuPlaque());
+        overlayClear = false;
+      } else if (bgCtx && fgCtx) {
+        // QR landing: the menu's sky + title slab behind the DOM; the game layers stay empty
+        renderer.renderLanding(bgCtx, viewW, viewH, nowMs);
+        if (!overlayClear) {
+          fgCtx.clearRect(0, 0, viewW, viewH);
+          overlayClear = true;
+        }
       }
       rafId = requestAnimationFrame(frame);
     };
@@ -708,7 +765,7 @@ export function HostPage() {
   );
 
   return (
-    <div className="host-root">
+    <div className={`host-root ${showLanding ? 'is-landing' : ''}`}>
       {/* Layer 1: Obsidian Prism Vault Background & Mode Pedestals */}
       <canvas ref={bgCanvasRef} className="game-canvas game-canvas-bg" />
       {/* Layer 2: Real-Time Three.js WebGL 3D Crystal Fruits & Shards */}
@@ -770,7 +827,7 @@ export function HostPage() {
         </button>
       )}
 
-      {/* Minimal Landing Screen */}
+      {/* QR landing (spec §4.9): sky + title slab on the canvas behind, the stone and the quartz plate here */}
       {showLanding && (
         <div
           className="landing-screen"
@@ -779,30 +836,77 @@ export function HostPage() {
             if (telemetry.controllerConnected) setShowQrModal(false);
           }}
         >
-          <div className="landing-content" onClick={(e) => e.stopPropagation()}>
-            <span className="landing-eyebrow">CRYSTAL MOTION ARCADE · 3D</span>
-            <h1 className="landing-title">PRISM CLEAVE</h1>
-            <p className="landing-subtitle">Inquadra il QR code con l’iPhone per iniziare</p>
+          {/* the title itself is the canvas slab (shared with the menu); this names the page */}
+          <h1 className="visually-hidden">Prism Cleave</h1>
 
-            <div className="landing-qr">
-              {qrDataUrl ? (
-                <img src={qrDataUrl} alt="QR Code" width={236} height={236} />
+          <p
+            className={`landing-instruction ${landingLayout.side ? 'is-side' : ''}`}
+            style={{
+              ...boxStyle(landingLayout.instruction),
+              fontSize: `${landingLayout.instructionPx}px`,
+              lineHeight: `${(landingLayout.instruction.bottom - landingLayout.instruction.top) / (landingLayout.side ? 2 : 1)}px`,
+            }}
+          >
+            Inquadra il QR code con l’iPhone per iniziare
+          </p>
+
+          <div className="landing-slab" style={boxStyle(landingLayout.slab)} onClick={(e) => e.stopPropagation()}>
+            <StoneSlab
+              seed={89}
+              jag={LANDING_SLAB_JAG}
+              points={40}
+              thickness={LANDING_SLAB_THICK}
+              ex={LANDING_SLAB_EXP}
+              ey={LANDING_SLAB_EXP}
+              hairline="rgba(223, 232, 255, 0.16)"
+            />
+            <div
+              className="landing-plate"
+              style={boxStyle(landingLayout.plate, landingLayout.slab.left, landingLayout.slab.top)}
+            >
+              {plateMessage === null ? (
+                <img
+                  className="landing-qr-img"
+                  src={qr.dataUrl}
+                  alt="QR code per collegare l’iPhone come controller: inquadralo con la fotocamera"
+                  width={landingLayout.qrPx}
+                  height={landingLayout.qrPx}
+                  draggable={false}
+                />
               ) : (
-                <div className="landing-qr-skeleton" />
+                <div className={`landing-plate-msg ${qrState === 'unreachable' ? 'is-error' : ''}`}>
+                  <span className="landing-plate-title">{plateMessage}</span>
+                  {qrState === 'unreachable' && <span className="landing-plate-sub">Intanto puoi giocare con il mouse</span>}
+                </div>
               )}
             </div>
-
-            <button
-              className="landing-mouse-btn"
-              onClick={() => {
-                soundRef.current?.unlock();
-                setShowQrModal(false);
-                updateTuning({ mouseMode: true });
+            <p
+              className="landing-status"
+              role="status"
+              style={{
+                ...boxStyle(landingLayout.status, landingLayout.slab.left, landingLayout.slab.top),
+                fontSize: `${landingLayout.statusPx}px`,
               }}
             >
-              Gioca con il Mouse <kbd className="kbd-micro">M</kbd>
-            </button>
+              <span className={`landing-gem is-${landingStatusLine.gem}`} aria-hidden="true" />
+              <span>{landingStatusLine.text}</span>
+            </p>
           </div>
+
+          <button
+            type="button"
+            className="geo-pebble-btn landing-mouse-btn"
+            style={{ ...boxStyle(landingLayout.mouse), fontSize: `${landingLayout.mousePx}px` }}
+            aria-keyshortcuts="M"
+            onClick={(e) => {
+              e.stopPropagation();
+              soundRef.current?.unlock();
+              setShowQrModal(false);
+              updateTuning({ mouseMode: true });
+            }}
+          >
+            Gioca con il Mouse <span className="geo-kbd" aria-hidden="true">M</span>
+          </button>
         </div>
       )}
 

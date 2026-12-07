@@ -4,9 +4,11 @@ import { drawCutGem } from '../../ui/gemCanvas.js';
 import { motionScale, type Pose } from '../../world/floatBody.js';
 import { CardSplits, drawGeodeCard, GeodeCardSprites } from '../../world/geodeCard.js';
 import { deviceRatio, fillTracked as drawTrackedText, fontsEpoch, FONT_SERIF, FONT_UI, measureTracked, uiScale } from '../../world/rockSprite.js';
+import { KEY_LIGHT } from '../../world/palette.js';
 import { GeodeSky } from '../../world/sky.js';
 import { TitleSlab } from '../../world/titleSlab.js';
 import { LightMotes } from './hud/lightMotes.js';
+import { BLADE_CORE, BLADE_GLOW, EMPTY_TRAIL_TINT, stepTrailTint, strokeLiveFrom, trailTintAt, type TrailTintState } from './trailTint.js';
 import { LivesRock } from './hud/livesRock.js';
 import { AudioPebble } from './hud/audioPebble.js';
 import { PausePebble } from './hud/pausePebble.js';
@@ -54,6 +56,10 @@ export interface RenderScene {
 }
 
 const ICE = '#8fe3ff';
+/** Reticle (spec §4.5): a small crystal cross in the key light's cold white. */
+const RETICLE_TICK = rgba(KEY_LIGHT, 0.85);
+const RETICLE_GLOW = rgba(KEY_LIGHT, 0.22);
+const RETICLE_HALO = rgba(KEY_LIGHT, 0.28);
 
 /* ------------------------------------------------------------------ */
 /* Path helpers                                                        */
@@ -98,6 +104,8 @@ export class FruitNinjaRenderer {
   private readonly motes = new LightMotes();
   private readonly ledger = new ScoreLedger();
   private hudLastMs = -1;
+  /** Fruit colour of the current blade stroke (decorative; read from the frame's slice events). */
+  private trailTint: TrailTintState = EMPTY_TRAIL_TINT;
   private menuLayoutCache: { w: number; h: number; L: MenuLayout } | null = null;
 
   // Menu world: title slab, half-geode cards and their split when cut
@@ -158,6 +166,22 @@ export class FruitNinjaRenderer {
     }
 
     ctx.restore();
+  }
+
+  /**
+   * Layer 1 under the QR landing (spec §4.9): the same calm geode sky and the same title slab as
+   * the menu, at the menu's own title box, so landing → menu is one world and the title never jumps.
+   * No engine, no pointer: nothing here reads or moves the reticle or the hitboxes.
+   */
+  renderLanding(ctx: CanvasRenderingContext2D, width: number, height: number, nowMs: number): void {
+    const t = nowMs * 0.001;
+    this.sky.resize(width, height, deviceRatio(), nowMs);
+    this.sky.draw(ctx, t, 0, 0, this.motion, true);
+    const dt = this.bgLastMs < 0 ? 0 : Math.max(0, Math.min(0.1, (nowMs - this.bgLastMs) * 0.001));
+    this.bgLastMs = nowMs;
+    const L = this.menuLayout(width, height);
+    this.title.layout(width, height, nowMs, L.titleVw, L.titleMid);
+    this.title.draw(ctx, t, dt, 0, 0, this.motion);
   }
 
   /** Layer 3 (IN FRONT OF Three.js 3D WebGL canvas): VFX, blade trail, HUD */
@@ -308,6 +332,7 @@ export class FruitNinjaRenderer {
 
     ctx.restore();
 
+    this.trailTint = stepTrailTint(this.trailTint, strokeLiveFrom(scene.trail, scene.controller.isSlashing), scene.events, nowMs);
     this.drawBladeTrail(ctx, scene.trail, nowMs);
     this.drawCanvasHud(ctx, scene);
     this.drawPointerReticle(ctx, scene.controller, width, height, scene.showLabOverlay || scene.hud.phase === 'lab');
@@ -330,43 +355,35 @@ export class FruitNinjaRenderer {
         const life = Math.max(0, 1 - (nowMs - curr.timeMs) / 165);
         if (life <= 0) continue;
         const t = (i - startIdx) / (len - 1);
-        const width = (2.6 + Math.min(13, curr.speed * 1.9)) * life * (0.32 + 0.68 * t);
+        const width = (2.2 + Math.min(10, curr.speed * 1.5)) * life * (0.32 + 0.68 * t);
         const sx = i === startIdx + 1 ? prev.x : (prev.x + curr.x) * 0.5;
         const sy = i === startIdx + 1 ? prev.y : (prev.y + curr.y) * 0.5;
         const next = i < endIdx ? trail[i + 1] : null;
         const ex = next ? (curr.x + next.x) * 0.5 : curr.x;
         const ey = next ? (curr.y + next.y) * 0.5 : curr.y;
 
-        // Soft outer violet glow (replaces shadowBlur)
-        ctx.beginPath();
-        ctx.moveTo(sx - 1.5, sy + 1.5);
-        if (next) ctx.quadraticCurveTo(curr.x - 1.5, curr.y + 1.5, ex - 1.5, ey + 1.5);
-        else ctx.lineTo(ex - 1.5, ey + 1.5);
-        ctx.globalAlpha = life * 0.14;
-        ctx.strokeStyle = '#8b5cf6';
-        ctx.lineWidth = width * 3.8;
-        ctx.stroke();
-        ctx.globalAlpha = life * 0.34;
-        ctx.strokeStyle = '#a78bfa';
-        ctx.lineWidth = width * 2.2;
-        ctx.stroke();
-
-        // Cyan plasma sheath + core (replaces shadowBlur)
+        // one path, stroked from the widest glow in to the core (no shadowBlur)
         ctx.beginPath();
         ctx.moveTo(sx, sy);
         if (next) ctx.quadraticCurveTo(curr.x, curr.y, ex, ey);
         else ctx.lineTo(ex, ey);
-        ctx.globalAlpha = life * 0.22;
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = width * 2.4;
+        // cold starlight until this stroke cuts a fruit, then the rest takes the fruit's colour
+        const tint = trailTintAt(this.trailTint, curr.timeMs);
+        const glow = tint ? rgba(tint, 0.9) : BLADE_GLOW;
+        ctx.strokeStyle = glow;
+        ctx.globalAlpha = life * 0.16;
+        ctx.lineWidth = width * 3;
         ctx.stroke();
-        ctx.globalAlpha = life * 0.65;
-        ctx.strokeStyle = '#67d8ff';
-        ctx.lineWidth = width * 1.45;
+        ctx.globalAlpha = life * 0.36;
+        ctx.lineWidth = width * 1.7;
         ctx.stroke();
-        ctx.globalAlpha = life * 0.96;
+        ctx.globalAlpha = life * 0.95;
+        ctx.strokeStyle = tint ? shadeHex(tint, 0.55) : BLADE_CORE;
+        ctx.lineWidth = Math.max(1.2, width * 0.8);
+        ctx.stroke();
+        ctx.globalAlpha = life;
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = Math.max(1.2, width * 0.62);
+        ctx.lineWidth = Math.max(0.8, width * 0.32);
         ctx.stroke();
       }
     };
@@ -405,7 +422,7 @@ export class FruitNinjaRenderer {
     ctx.save();
     ctx.translate(x, y);
     if (ctrl.isSlashing) {
-      ctx.fillStyle = 'rgba(103, 216, 255, 0.28)';
+      ctx.fillStyle = RETICLE_HALO;
       drawDiamond(ctx, 0, 0, 12.5, 12.5);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
@@ -413,7 +430,7 @@ export class FruitNinjaRenderer {
       ctx.fill();
     } else {
       const armed = ctrl.holdMode && !ctrl.touchDown;
-      const col = armed ? 'rgba(255, 201, 92, 0.85)' : 'rgba(170, 228, 255, 0.85)';
+      const col = armed ? 'rgba(255, 201, 92, 0.85)' : RETICLE_TICK;
       // four facet ticks (single path, soft halo + crisp stroke)
       ctx.beginPath();
       for (let i = 0; i < 4; i++) {
@@ -426,7 +443,7 @@ export class FruitNinjaRenderer {
         ctx.moveTo(tx(0, -14), ty(0, -14));
         ctx.lineTo(tx(-4, -10), ty(-4, -10));
       }
-      ctx.strokeStyle = 'rgba(80, 190, 255, 0.22)';
+      ctx.strokeStyle = RETICLE_GLOW;
       ctx.lineWidth = 4.2;
       ctx.stroke();
       ctx.strokeStyle = col;

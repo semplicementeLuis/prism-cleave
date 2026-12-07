@@ -370,6 +370,150 @@ export function computeGameOverLayout(w: number, h: number, classic: boolean): G
   return { ...fit, dock: classic ? gameOverDock(w, h) : null, pebble, audio, mouseLabel };
 }
 
+/* ------------------------------------------------------------------ */
+/* QR landing (spec §4.9)                                              */
+/* ------------------------------------------------------------------ */
+
+/** Quiet padding of the quartz plate around the QR modules at scale 1 (≥ 18 px, spec). */
+export const LANDING_QUIET_PX = 20;
+/** The plate's thin lit bevel (CSS px, inside the plate box, outside the quiet zone). */
+export const LANDING_BEVEL_PX = 2;
+/** The floating stone around the plate: StoneSlab jag / thickness / superellipse exponent. */
+export const LANDING_SLAB_JAG = 0.03;
+export const LANDING_SLAB_THICK = 12;
+export const LANDING_SLAB_EXP = 0.25;
+/** QR side bounds (CSS px; the max grows with large screens). */
+export const LANDING_QR_MIN = 150;
+const LANDING_QR_MAX = 264;
+/** Below this stacked QR side the text column moves beside the stone. */
+const LANDING_SIDE_BELOW = 220;
+/** Content half-size over the rock outline half-size: the plate's corners stay on the squarish stone. */
+const LANDING_FILL = 0.86;
+/** The slab floats ±3 px: reserve this much around it. */
+const LANDING_FLOAT_PAD = 5;
+
+/** The rock outline StoneSlab draws for a `vw` × `vh` box (same arithmetic as StoneSlab.tsx). Pure. */
+export function stoneSlabOutline(vw: number, vh: number, jag: number, thickness: number): { cx: number; cy: number; w: number; h: number } {
+  const pad = 4;
+  const oh = Math.max(12, vh - thickness - pad * 2);
+  const ow = Math.max(12, vw - pad * 2);
+  return { cx: vw / 2, cy: pad + oh / 2, w: ow / (1 + jag), h: oh / (1 + jag) };
+}
+
+export interface LandingLayout {
+  /** Short screens: text column left of the stone (two-line instruction, pebble under it). */
+  side: boolean;
+  /** The menu's own title slab box: landing and menu share one title, it never jumps. */
+  title: Box;
+  titleVw: number;
+  titleMid: number;
+  instruction: Box;
+  instructionPx: number;
+  /** DOM box of the floating stone (its float margin is outside this box). */
+  slab: Box;
+  /** The quartz plate (bevel + quiet zone + QR), absolute CSS px. */
+  plate: Box;
+  qrPx: number;
+  quietPx: number;
+  /** Engraved connection line on the stone under the plate. */
+  status: Box;
+  statusPx: number;
+  mouse: Box;
+  mousePx: number;
+}
+
+/**
+ * QR landing: the menu's title slab, the instruction line, the floating stone with the quartz plate
+ * and the status line, then the small "Gioca con il Mouse" pebble. The QR shrinks on short screens;
+ * the group sits a little above the middle of the free band when there is room to spare.
+ */
+export function computeLandingLayout(w: number, h: number): LandingLayout {
+  const s = growth(w, h);
+  const menu = computeMenuLayout(w, h);
+  const gap = Math.round(14 * s);
+  const instructionPx = Math.round(16 * s);
+  const instrH = Math.round(instructionPx * 1.6);
+  const statusPx = Math.round(14 * s);
+  const statusH = Math.round(statusPx * 1.8);
+  const innerGap = Math.round(8 * s);
+  const mousePx = Math.round(14 * s);
+  const mouseH = Math.round(44 * s);
+  const mouseW = Math.round(244 * s);
+  const quietPx = Math.round(LANDING_QUIET_PX * s);
+  const frame = quietPx + LANDING_BEVEL_PX;
+  const k = (1 + LANDING_SLAB_JAG) / (1 - LANDING_SLAB_JAG) / LANDING_FILL;
+  const slabSize = (cw: number, ch: number) => ({ sw: Math.ceil(8 + cw * k), sh: Math.ceil(8 + LANDING_SLAB_THICK + ch * k) });
+
+  const top = menu.title.bottom + gap;
+  const bottom = h * RIM_SAFE_FRAC;
+  const qrFor = (chMax: number) => Math.floor(Math.min(LANDING_QR_MAX * s, chMax - innerGap - statusH - 2 * frame));
+  const slabChrome = 2 * LANDING_FLOAT_PAD + 8 + LANDING_SLAB_THICK;
+  // stacked: instruction / stone / pebble. Short screens put the text column beside the stone instead.
+  const stackedQr = qrFor((bottom - top - (instrH + gap + gap + mouseH) - slabChrome) / k);
+  const sideQr = qrFor((bottom - top - slabChrome) / k);
+  const side = stackedQr < LANDING_SIDE_BELOW && sideQr > stackedQr;
+  const qrPx = Math.max(LANDING_QR_MIN, side ? sideQr : stackedQr);
+
+  const plateSide = qrPx + 2 * frame;
+  const cw = plateSide;
+  const ch = plateSide + innerGap + statusH;
+  const { sw, sh } = slabSize(cw, ch);
+  const cx = w / 2;
+
+  let instruction: Box;
+  let slabLeft: number;
+  let slabTop: number;
+  let mouse: Box;
+  if (!side) {
+    const groupH = instrH + gap + LANDING_FLOAT_PAD + sh + LANDING_FLOAT_PAD + gap + mouseH;
+    const y0 = top + Math.max(0, (bottom - top - groupH) * 0.4);
+    const instrW = Math.min(w - 32, Math.round(560 * s));
+    instruction = { left: cx - instrW / 2, right: cx + instrW / 2, top: y0, bottom: y0 + instrH };
+    slabLeft = Math.round(cx - sw / 2);
+    slabTop = Math.round(instruction.bottom + gap + LANDING_FLOAT_PAD);
+    const mouseTop = slabTop + sh + LANDING_FLOAT_PAD + gap;
+    mouse = { left: cx - mouseW / 2, right: cx + mouseW / 2, top: mouseTop, bottom: mouseTop + mouseH };
+  } else {
+    // text column (two-line instruction + pebble) left of the stone, both centred on the band
+    const colW = Math.round(300 * s);
+    const colGap = Math.round(44 * s);
+    const groupW = colW + colGap + LANDING_FLOAT_PAD + sw;
+    const x0 = Math.round(cx - groupW / 2);
+    const band = Math.max(sh + 2 * LANDING_FLOAT_PAD, 0);
+    const y0 = top + Math.max(0, (bottom - top - band) * 0.4);
+    slabLeft = x0 + colW + colGap + LANDING_FLOAT_PAD;
+    slabTop = Math.round(y0 + LANDING_FLOAT_PAD);
+    const instrH2 = instrH * 2;
+    const colH = instrH2 + gap + mouseH;
+    const colTop = slabTop + sh / 2 - colH / 2;
+    instruction = { left: x0, right: x0 + colW, top: colTop, bottom: colTop + instrH2 };
+    mouse = { left: x0, right: x0 + mouseW, top: instruction.bottom + gap, bottom: instruction.bottom + gap + mouseH };
+  }
+  const slab: Box = { left: slabLeft, right: slabLeft + sw, top: slabTop, bottom: slabTop + sh };
+  // content centred on the rock outline (not on the box: the extruded thickness hangs below)
+  const o = stoneSlabOutline(sw, sh, LANDING_SLAB_JAG, LANDING_SLAB_THICK);
+  const contentTop = Math.round(slab.top + o.cy - ch / 2);
+  const plateLeft = Math.round(slab.left + o.cx - cw / 2);
+  const plate: Box = { left: plateLeft, right: plateLeft + plateSide, top: contentTop, bottom: contentTop + plateSide };
+  const status: Box = { left: plate.left, right: plate.right, top: plate.bottom + innerGap, bottom: plate.bottom + innerGap + statusH };
+  return {
+    side,
+    title: menu.title,
+    titleVw: menu.titleVw,
+    titleMid: menu.titleMid,
+    instruction,
+    instructionPx,
+    slab,
+    plate,
+    qrPx,
+    quietPx,
+    status,
+    statusPx,
+    mouse,
+    mousePx,
+  };
+}
+
 /**
  * Resize without re-creating the cards: when `next` holds the same actions as `prev`, the existing
  * entities keep id, spawn time (no replayed rise-in), spin and hover and only take the new layout

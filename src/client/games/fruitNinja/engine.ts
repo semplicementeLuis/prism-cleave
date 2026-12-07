@@ -11,6 +11,7 @@ import type { SoundEngine } from '../../audio/soundEngine.js';
 import type { ControllerState } from '../../input/controllerPipeline.js';
 import type { RenderScene } from './renderer.js';
 import {
+  COMBO_SLICE_COLOR,
   FRUIT_SPECS,
   type CrystalShard,
   type FloatingText,
@@ -844,7 +845,7 @@ export class FruitNinjaEngine {
     if (this.comboCount >= 3 && nowMs > this.comboWindowEndMs) {
       const bonus = this.comboCount;
       this.score += bonus;
-      this.events.push({ type: 'slice', x: this.comboCenterX, y: this.comboCenterY, color: '#e4d8ff', points: bonus });
+      this.events.push({ type: 'slice', x: this.comboCenterX, y: this.comboCenterY, color: COMBO_SLICE_COLOR, points: bonus });
       this.maxCombo = Math.max(this.maxCombo, this.comboCount);
       this.sound.playCombo(this.comboCount);
       this.callbacks.onFeedback(FEEDBACK_COMBO, Math.min(1, bonus / 5));

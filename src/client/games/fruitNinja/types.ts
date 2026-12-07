@@ -276,6 +276,9 @@ export interface GameHudSnapshot {
   pacingPhase?: PacingPhase;
 }
 
+/** Colour of the combo-bonus `slice` event (a light, not a fruit). */
+export const COMBO_SLICE_COLOR = '#e4d8ff';
+
 export type WorldEvent =
   | { type: 'slice'; x: number; y: number; color: string; points: number }
   | { type: 'lifeLost'; lives: number }

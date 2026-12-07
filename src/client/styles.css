@@ -306,112 +306,196 @@ body,
   }
 }
 
-.landing-mouse-btn {
-  margin-top: 14px;
-  appearance: none;
-  border: 1px solid rgba(103, 232, 249, 0.34);
-  background: rgba(14, 24, 44, 0.72);
-  color: #e0f2fe;
-  padding: 11px 20px;
-  border-radius: 5px;
-  font-family: var(--font-display);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(224, 242, 254, 0.15);
-  transition: background 0.15s, border-color 0.15s, transform 0.12s, box-shadow 0.15s;
-}
+/* ================= GEODE: QR LANDING (spec §4.9) =================
+   The sky and the title slab are drawn on the background canvas (same as the menu); this layer
+   only holds the floating stone, its quartz plate, the light text and the mouse pebble. Every box
+   comes from computeLandingLayout (layout.ts). No CSS filter anywhere; the only animations are a
+   compositor transform (float) and an opacity breath (gem), both off with reduced motion. */
 
-.landing-mouse-btn:hover {
-  background: rgba(34, 211, 238, 0.16);
-  border-color: rgba(103, 232, 249, 0.65);
-  box-shadow: 0 0 24px rgba(34, 211, 238, 0.2), inset 0 1px 0 rgba(224, 242, 254, 0.24);
-  transform: translateY(-1px);
+.host-root.is-landing .game-canvas-3d {
+  visibility: hidden;
 }
-
-/* Minimal Landing Page: Title + Subtitle + QR only */
 
 .landing-screen {
+  --geo-ink: #e6e1f2;
+  --geo-soft: rgba(204, 196, 228, 0.8);
+  --geo-hair: rgba(223, 232, 255, 0.14);
   position: fixed;
   inset: 0;
   z-index: 30;
+  background: transparent;
+  font-family: var(--font-stone-ui);
+  color: var(--geo-ink);
+  animation: landingFade 0.2s ease-out both;
+}
+
+@keyframes landingFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* free text in space is light (§3.7): pale starlight with a dark undercut and a faint violet halo */
+.landing-instruction {
+  position: absolute;
+  margin: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 32px;
-  background: radial-gradient(circle at 50% 28%, rgba(18, 28, 52, 0.97), rgba(4, 6, 12, 0.99));
+  text-align: center;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #ece8f7;
+  text-shadow:
+    -0.5px -0.6px 0 rgba(4, 3, 8, 0.85),
+    0 1px 3px rgba(4, 3, 8, 0.9),
+    0 0 16px rgba(123, 92, 255, 0.35);
+  pointer-events: none;
 }
 
-.landing-content {
+.landing-instruction.is-side {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* the floating stone: a transform-only drift (5-10 s, sub-degree), never with reduced motion */
+.landing-slab {
+  position: absolute;
+  will-change: transform;
+  animation: landingFloat 8.7s ease-in-out infinite;
+}
+
+@keyframes landingFloat {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  30% { transform: translate(1px, -2.5px) rotate(0.3deg); }
+  65% { transform: translate(-1.2px, 1.5px) rotate(-0.25deg); }
+}
+
+/* polished quartz set in the stone: light gradient ground, thin lit bevel (key light top-left,
+   fill light below), dark seat line. The QR modules sit on the plain ground: nothing over them. */
+.landing-plate {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  background: linear-gradient(160deg, #e9e4f2 0%, #cfc6e2 100%);
+  box-shadow:
+    inset 1.5px 1.5px 0 rgba(255, 255, 255, 0.95),
+    inset -1.5px -2px 0 rgba(123, 92, 255, 0.38),
+    0 0 0 1px rgba(8, 6, 12, 0.85),
+    0 3px 8px rgba(4, 3, 8, 0.6);
+}
+
+.landing-qr-img {
+  display: block;
+  image-rendering: pixelated;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* no QR: the message is engraved in the quartz (dark cut, lit lower-right lip) */
+.landing-plate-msg {
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 8px;
+  padding: 0 18px;
   text-align: center;
-  gap: 12px;
+  color: #4a405f;
+  text-shadow:
+    -0.5px -0.6px 0 rgba(40, 28, 72, 0.3),
+    0.7px 0.8px 0 rgba(255, 255, 255, 0.85);
 }
 
-.landing-eyebrow {
-  font-family: var(--font-tech);
-  font-size: 11px;
+.landing-plate-title {
+  font-family: var(--font-serif);
+  font-size: 17px;
   font-weight: 700;
-  letter-spacing: 0.28em;
-  color: rgba(165, 243, 252, 0.68);
+  letter-spacing: 0.06em;
+  line-height: 1.3;
 }
 
-.landing-title {
+.landing-plate-msg.is-error .landing-plate-title {
+  color: #3b2f55;
+}
+
+.landing-plate-sub {
+  font-size: 14px;
+  font-weight: 600;
+  color: #5d5374;
+}
+
+/* engraved status line on the stone, a gem socket that breathes while waiting for the phone */
+.landing-status {
+  position: absolute;
+  z-index: 1;
   margin: 0;
-  font-size: clamp(38px, 5vw, 56px);
-  font-weight: 900;
-  letter-spacing: 0.12em;
-  background: linear-gradient(180deg, #ffffff 0%, #e0f2fe 58%, #7dd3fc 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.landing-subtitle {
-  margin: 0 0 16px;
-  font-size: clamp(15px, 1.6vw, 18px);
-  font-weight: 500;
-  color: rgba(203, 213, 225, 0.72);
-}
-
-.landing-qr {
-  padding: 16px;
-  border-radius: 12px;
-  background: #ffffff;
-  box-shadow:
-    0 28px 80px rgba(0, 0, 0, 0.58),
-    0 0 0 1px rgba(103, 232, 249, 0.3),
-    0 0 40px rgba(56, 189, 248, 0.14);
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 268px;
-  min-height: 268px;
+  gap: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--geo-soft);
+  text-shadow:
+    -0.5px -0.6px 0 rgba(0, 0, 0, 0.85),
+    0.7px 0.8px 0 rgba(224, 232, 255, 0.2);
+  white-space: nowrap;
 }
 
-.landing-qr img {
-  display: block;
-  border-radius: 4px;
+.landing-gem {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  transform: rotate(45deg);
+  border-radius: 2px;
+  background: #0b0910;
+  box-shadow:
+    inset 0.6px 0.8px 1px rgba(0, 0, 0, 0.9),
+    0.7px 0.8px 0 rgba(224, 232, 255, 0.2);
 }
 
-.landing-qr-skeleton {
-  width: 236px;
-  height: 236px;
-  border-radius: 12px;
-  background: linear-gradient(110deg, #f4f4f5 30%, #e4e4e7 50%, #f4f4f5 70%);
-  background-size: 200% 100%;
-  animation: shimmer 1.2s infinite linear;
+.landing-gem.is-lit,
+.landing-gem.is-pulse {
+  background: linear-gradient(135deg, #ffffff 0%, #e4d8ff 38%, #9b7cff 72%, #5b3fd6 100%);
+  box-shadow:
+    0 0 10px rgba(155, 124, 255, 0.7),
+    0.7px 0.8px 0 rgba(224, 232, 255, 0.3);
 }
 
-@keyframes shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+.landing-gem.is-pulse {
+  animation: landingGemBreath 3.2s ease-in-out infinite;
+}
+
+@keyframes landingGemBreath {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+/* the mouse pebble: secondary to the QR (the site is meant for the phone) */
+.landing-mouse-btn {
+  position: absolute;
+  z-index: 1;
+  min-height: 44px;
+}
+
+.landing-screen :is(button, a):focus-visible {
+  outline: 2px solid rgba(228, 216, 255, 0.9);
+  outline-offset: 3px;
+  box-shadow:
+    inset 1px 1px 0 rgba(223, 232, 255, 0.16),
+    0 0 14px rgba(155, 124, 255, 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-slab,
+  .landing-gem.is-pulse {
+    animation: none;
+  }
+  .landing-slab {
+    will-change: auto;
+  }
 }
 
 /* Top bar during gameplay & menu */
