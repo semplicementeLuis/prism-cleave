@@ -52,10 +52,12 @@ const fp = (ampY: number, ampX: number, ampRotDeg: number, periodY: number, peri
   ({ ampX, ampY, ampRotDeg, periodX, periodY, periodRot, phase, parallaxPx });
 
 // ampY * 1.35 <= 3 (second harmonic headroom)
-export const HUD_FLOATS: Record<'lives' | 'score' | 'pause' | 'board' | 'title' | 'card', FloatParams> = {
+export const HUD_FLOATS: Record<'lives' | 'score' | 'pause' | 'audio' | 'board' | 'title' | 'card', FloatParams> = {
   lives: fp(2.2, 1.3, 0.35, 7.3, 9.7, 8.3, 7, 0),
   score: fp(2.2, 1.1, 0.5, 6.1, 8.3, 6.9, 6, 1.3),
   pause: fp(1.8, 0.9, 0.9, 5.3, 7.1, 5.9, 5, 2.1),
+  // the gear pebble's twin (top-left): same family, never in step with it
+  audio: fp(1.7, 0.9, 0.8, 5.9, 7.7, 6.3, 5, 3.4),
   board: fp(2.0, 1.0, 0.4, 8.1, 9.7, 9.1, 5, 0.7),
   title: fp(2.2, 1.2, 0.3, 9.1, 9.5, 9.9, 6, 2.9),
   card: fp(1.6, 0.8, 0.6, 6.7, 8.9, 7.7, 5, 4.2),

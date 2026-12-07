@@ -135,6 +135,13 @@ export interface StoneSlabProps {
   etchedBorder?: boolean;
   /** Optional subtle lavender mineral vein. */
   vein?: boolean;
+  /** Top-face base colour (default: the shared basalt STONE_BASE). */
+  base?: string;
+  /** Optional 1 px light hairline along the top-face contour (CSS colour). */
+  hairline?: string;
+  /** Superellipse exponents of the silhouette (default 0.45 / 0.7); smaller = squarer, for tall panels. */
+  ex?: number;
+  ey?: number;
   className?: string;
 }
 
@@ -155,6 +162,10 @@ export function StoneSlab({
   thickness = 12,
   etchedBorder = false,
   vein = false,
+  base,
+  hairline,
+  ex,
+  ey,
   className = '',
 }: StoneSlabProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -182,9 +193,11 @@ export function StoneSlab({
         seed,
         jag,
         points,
+        ex,
+        ey,
       };
 
-      const sprite = renderRockSprite({ vw, vh, thickness, outline, vein }, dpr);
+      const sprite = renderRockSprite({ vw, vh, thickness, outline, vein, base }, dpr);
       canvas.width = sprite.canvas.width;
       canvas.height = sprite.canvas.height;
       const ctx = canvas.getContext('2d');
@@ -193,6 +206,17 @@ export function StoneSlab({
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(sprite.canvas, 0, 0);
+
+      if (hairline) {
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.lineJoin = 'round';
+        tracePoly(ctx, roughOutline(outline));
+        ctx.strokeStyle = hairline;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+      }
 
       if (etchedBorder) {
         const inset = Math.min(14, Math.max(8, Math.min(vw, vh) * 0.035));
@@ -245,7 +269,7 @@ export function StoneSlab({
       window.clearTimeout(timer);
       observer.disconnect();
     };
-  }, [seed, jag, points, thickness, etchedBorder, vein]);
+  }, [seed, jag, points, thickness, etchedBorder, vein, base, hairline, ex, ey]);
 
   return <canvas ref={canvasRef} className={`stone-slab-canvas ${className}`.trim()} aria-hidden="true" />;
 }

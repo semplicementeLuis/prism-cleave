@@ -11,6 +11,18 @@ import { FruitNinjaEngine } from '../games/fruitNinja/engine.js';
 import { gameOverDock, PLAQUE_H, PLAQUE_W } from '../games/fruitNinja/layout.js';
 import { StoneSlab, isPointInsideStoneSlab, useRockContourLayout } from '../ui/StoneSlab.js';
 import { isTap } from '../games/fruitNinja/hud/pausePebble.js';
+import { audioPebbleBox, audioPebbleSlot, mouseLabelVisible } from '../games/fruitNinja/hud/audioPebble.js';
+import { uiScale } from '../world/rockSprite.js';
+import {
+  CONTROL_SLIDERS,
+  connectionSummary,
+  gestureWidthLabel,
+  rangeFillPct,
+  readAdvancedOpen,
+  slashStrengthLabel,
+  stabilityLabel,
+  writeAdvancedOpen,
+} from '../ui/settingsModel.js';
 import { FruitNinjaRenderer } from '../games/fruitNinja/renderer.js';
 import { Fruit3DRenderer } from '../games/fruitNinja/renderer3d.js';
 import type { GameHudSnapshot } from '../games/fruitNinja/types.js';
@@ -58,6 +70,57 @@ function applyPlaque(el: HTMLElement, p: { top: number; scale: number } | null):
   if (el.style.getPropertyValue('--plaque-scale') !== scale) el.style.setProperty('--plaque-scale', scale);
 }
 
+/** Which canvas pebble a pointer is on: the top-right gear/pause one or the top-left audio one. */
+type PebbleId = 'gear' | 'audio';
+
+function safeStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Engraved X used by the stone panels' close buttons. */
+function EngravedCloseGlyph() {
+  return (
+    <svg className="leaderboard-close-svg" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      {/* Lower-right lit stone lip */}
+      <path
+        d="M9.5 3.8 L23.5 4.8 L29.2 10.6 L28.4 22.8 L22.6 28.6 L9.4 27.8 L3.8 21.4 L4.6 10.2 Z"
+        transform="translate(0.8 0.9)"
+        stroke="rgba(224, 232, 255, 0.16)"
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+      {/* Chiseled stone recess */}
+      <path
+        className="leaderboard-close-cavity"
+        d="M9.5 3.8 L23.5 4.8 L29.2 10.6 L28.4 22.8 L22.6 28.6 L9.4 27.8 L3.8 21.4 L4.6 10.2 Z"
+        fill="rgba(6, 5, 11, 0.56)"
+        stroke="rgba(4, 3, 8, 0.88)"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      {/* Engraved X */}
+      <path
+        d="M12.2 12.2 L19.8 19.8 M19.8 12.2 L12.2 19.8"
+        stroke="rgba(4, 3, 8, 0.9)"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        transform="translate(0 -0.7)"
+      />
+      <path
+        className="leaderboard-close-mark"
+        d="M12.2 12.2 L19.8 19.8 M19.8 12.2 L12.2 19.8"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 const STORAGE_PLAYER_NAME = 'prism_cleave_player_name';
 const LEGACY_PLAYER_NAME = 'gyro_dojo_player_name';
 
@@ -74,7 +137,9 @@ export function HostPage() {
   const showLandingRef = useRef(true);
   const mouseDownRef = useRef(false);
   const rendererRef = useRef<FruitNinjaRenderer | null>(null);
-  const pebbleDownRef = useRef<{ x: number; y: number } | null>(null);
+  const pebbleDownRef = useRef<{ x: number; y: number; id: PebbleId } | null>(null);
+  const mutedRef = useRef(false);
+  const advancedOpenRef = useRef(false);
   const plaqueRef = useRef<HTMLButtonElement | null>(null);
   const dockTabletRef = useRef<HTMLElement | null>(null);
   const dockBodyRef = useRef<HTMLDivElement | null>(null);
@@ -102,6 +167,7 @@ export function HostPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedRecord, setSavedRecord] = useState<{ entryId: string; rank: number } | null>(null);
   const [muted, setMuted] = useState<boolean>(false);
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>(() => readAdvancedOpen(safeStorage()));
   const [viewportWidth, setViewportWidth] = useState<number>(() => window.innerWidth);
   const [viewportHeight, setViewportHeight] = useState<number>(() => window.innerHeight);
   const [tuning, setTuning] = useState<TuningConfig>({ ...DEFAULT_TUNING });
@@ -128,6 +194,10 @@ export function HostPage() {
   }, [showLeaderboard]);
 
   useEffect(() => {
+    advancedOpenRef.current = advancedOpen;
+  }, [advancedOpen]);
+
+  useEffect(() => {
     showLandingRef.current = showLanding;
   }, [showLanding]);
 
@@ -148,6 +218,14 @@ export function HostPage() {
   const closeLeaderboard = useCallback(() => {
     setShowLeaderboard(false);
     engineRef.current?.refreshActiveOrbs();
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    soundRef.current?.unlock();
+    const next = !mutedRef.current;
+    mutedRef.current = next;
+    setMuted(next);
+    soundRef.current?.setMuted(next);
   }, []);
 
   const openOrToggleSettings = useCallback(() => {
@@ -336,6 +414,8 @@ export function HostPage() {
       } else if (e.key === 'p' || e.key === 'P') {
         sound.unlock();
         engine.togglePause();
+      } else if (e.key === 'a' || e.key === 'A') {
+        toggleMute();
       } else if (e.key === 'm' || e.key === 'M') {
         setTuning((prev) => {
           const next = { ...prev, mouseMode: !prev.mouseMode };
@@ -364,7 +444,7 @@ export function HostPage() {
     window.addEventListener('keydown', handleKeyDown);
 
     const readoutTimer = window.setInterval(() => {
-      if (!showSettingsRef.current) return;
+      if (!showSettingsRef.current || !advancedOpenRef.current) return;
       const s = pipeline.state;
       setReadout({
         yawDeg: s.yawDeg,
@@ -407,7 +487,15 @@ export function HostPage() {
       rendererRef.current = null;
       transport.dispose();
     };
-  }, [closeLeaderboard, openOrToggleSettings]);
+  }, [closeLeaderboard, openOrToggleSettings, toggleMute]);
+
+  // UI-only state for the canvas audio pebble: pushed into the renderer, never through the HUD / phone path
+  useEffect(() => {
+    const pebble = rendererRef.current?.audioPebble;
+    if (!pebble) return;
+    pebble.muted = muted;
+    pebble.mouseMode = tuning.mouseMode;
+  }, [muted, tuning.mouseMode]);
 
   const updateTuning = (partial: Partial<TuningConfig>) => {
     setTuning((prev) => {
@@ -417,15 +505,30 @@ export function HostPage() {
     });
   };
 
+  /** The canvas pebble under a point (gear first: the two never overlap). */
+  const pebbleAt = (x: number, y: number): PebbleId | null => {
+    const r = rendererRef.current;
+    if (r?.pausePebble.hitTest(x, y)) return 'gear';
+    if (r?.audioPebble.hitTest(x, y)) return 'audio';
+    return null;
+  };
+
+  const setPebblePressed = (id: PebbleId | null) => {
+    const r = rendererRef.current;
+    if (!r) return;
+    r.pausePebble.pressed = id === 'gear';
+    r.audioPebble.pressed = id === 'audio';
+  };
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     soundRef.current?.unlock();
-    const pebble = rendererRef.current?.pausePebble;
-    if (pebble?.hitTest(e.clientX, e.clientY)) {
-      pebbleDownRef.current = { x: e.clientX, y: e.clientY };
-      pebble.pressed = true;
+    const hit = pebbleAt(e.clientX, e.clientY);
+    if (hit) {
+      pebbleDownRef.current = { x: e.clientX, y: e.clientY, id: hit };
+      setPebblePressed(hit);
       return;
     }
-    if (pebble) pebble.pressed = false;
+    setPebblePressed(null);
     pebbleDownRef.current = null;
     mouseDownRef.current = true;
     engineRef.current?.resetBladeStroke();
@@ -441,15 +544,18 @@ export function HostPage() {
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const pebble = rendererRef.current?.pausePebble;
-    const overPebble = Boolean(pebble?.hitTest(e.clientX, e.clientY));
-    if (pebble) pebble.hovered = overPebble;
+    const r = rendererRef.current;
+    const over = pebbleAt(e.clientX, e.clientY);
+    if (r) {
+      r.pausePebble.hovered = over === 'gear';
+      r.audioPebble.hovered = over === 'audio';
+    }
     if (canvasRef.current) {
-      canvasRef.current.style.cursor = overPebble ? 'pointer' : 'crosshair';
+      canvasRef.current.style.cursor = over ? 'pointer' : 'crosshair';
     }
     if (pebbleDownRef.current && !isTap(pebbleDownRef.current, { x: e.clientX, y: e.clientY })) {
       pebbleDownRef.current = null;
-      if (pebble) pebble.pressed = false;
+      setPebblePressed(null);
     }
     if (pipelineRef.current?.getTuning().mouseMode) {
       pipelineRef.current.ingestMouse(
@@ -465,14 +571,20 @@ export function HostPage() {
   const handleCanvasPointerUp = (e?: React.PointerEvent<HTMLCanvasElement>) => {
     const down = pebbleDownRef.current;
     pebbleDownRef.current = null;
-    const pebble = rendererRef.current?.pausePebble;
-    if (pebble) pebble.pressed = false;
-    if (down && e && isTap(down, { x: e.clientX, y: e.clientY }) && pebble?.hitTest(e.clientX, e.clientY)) {
-      pebble.triggerPress();
-      if (pebble.mode === 'settings') {
-        openOrToggleSettings();
+    setPebblePressed(null);
+    const r = rendererRef.current;
+    // a tap (not a blade swipe) that starts and ends on the same pebble
+    if (down && e && r && isTap(down, { x: e.clientX, y: e.clientY }) && pebbleAt(e.clientX, e.clientY) === down.id) {
+      if (down.id === 'audio') {
+        r.audioPebble.triggerPress();
+        toggleMute();
       } else {
-        engineRef.current?.togglePause();
+        r.pausePebble.triggerPress();
+        if (r.pausePebble.mode === 'settings') {
+          openOrToggleSettings();
+        } else {
+          engineRef.current?.togglePause();
+        }
       }
       return;
     }
@@ -482,13 +594,6 @@ export function HostPage() {
       const s = pipelineRef.current.state;
       pipelineRef.current.ingestMouse(s.x, s.y, false, performance.now(), true);
     }
-  };
-
-  const toggleMute = () => {
-    soundRef.current?.unlock();
-    const next = !muted;
-    setMuted(next);
-    soundRef.current?.setMuted(next);
   };
 
   const handleRecenter = () => {
@@ -506,6 +611,24 @@ export function HostPage() {
         : tuning.mouseMode
           ? 'Mouse'
           : 'In attesa';
+
+  const connection = connectionSummary({
+    controllerConnected: telemetry.controllerConnected,
+    rttMs: telemetry.rttMs,
+    mouseMode: tuning.mouseMode,
+  });
+
+  // the accessible button sits on the canvas audio pebble (same pure box the renderer draws at)
+  const phase = hud?.phase ?? 'menu';
+  const audioSlot = audioPebbleSlot(phase);
+  const audioButtonBox = useMemo(() => {
+    if (showLanding || audioSlot === 'hidden') return null;
+    const b = audioPebbleBox(viewportWidth, uiScale(viewportWidth, viewportHeight), audioSlot);
+    // the pebble's top face (same inset as its hit test)
+    const u = b.w / 90;
+    return { left: `${b.x + 7 * u}px`, top: `${b.y + 8 * u}px`, width: `${76 * u}px`, height: `${65 * u}px` };
+  }, [showLanding, audioSlot, viewportWidth, viewportHeight]);
+  const showMouseLabel = !showLanding && mouseLabelVisible(phase, tuning.mouseMode);
 
   const projectedClassicRank = useMemo(() => {
     if (!hud || hud.mode !== 'classic' || hud.score <= 0) return null;
@@ -843,40 +966,7 @@ export function HostPage() {
                   onClick={closeLeaderboard}
                   aria-label="Chiudi classifica"
                 >
-                  <svg className="leaderboard-close-svg" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                    {/* Lower-right lit stone lip */}
-                    <path
-                      d="M9.5 3.8 L23.5 4.8 L29.2 10.6 L28.4 22.8 L22.6 28.6 L9.4 27.8 L3.8 21.4 L4.6 10.2 Z"
-                      transform="translate(0.8 0.9)"
-                      stroke="rgba(224, 232, 255, 0.16)"
-                      strokeWidth="1.1"
-                      strokeLinejoin="round"
-                    />
-                    {/* Chiseled stone recess */}
-                    <path
-                      className="leaderboard-close-cavity"
-                      d="M9.5 3.8 L23.5 4.8 L29.2 10.6 L28.4 22.8 L22.6 28.6 L9.4 27.8 L3.8 21.4 L4.6 10.2 Z"
-                      fill="rgba(6, 5, 11, 0.56)"
-                      stroke="rgba(4, 3, 8, 0.88)"
-                      strokeWidth="1.2"
-                      strokeLinejoin="round"
-                    />
-                    {/* Engraved X */}
-                    <path
-                      d="M12.2 12.2 L19.8 19.8 M19.8 12.2 L12.2 19.8"
-                      stroke="rgba(4, 3, 8, 0.9)"
-                      strokeWidth="2.1"
-                      strokeLinecap="round"
-                      transform="translate(0 -0.7)"
-                    />
-                    <path
-                      className="leaderboard-close-mark"
-                      d="M12.2 12.2 L19.8 19.8 M19.8 12.2 L12.2 19.8"
-                      stroke="currentColor"
-                      strokeWidth="1.65"
-                      strokeLinecap="round"
-                    />
-                  </svg>
+                  <EngravedCloseGlyph />
                 </button>
               </div>
 
@@ -953,37 +1043,72 @@ export function HostPage() {
         </div>
       )}
 
-      {/* Unified Settings & Sensor Calibration Drawer */}
-      {showSettings && !showLanding && (
-        <aside className="lab-drawer">
-          <div className="lab-header">
-            <h2>Impostazioni</h2>
-            <button className="btn-close" onClick={() => setShowSettings(false)} aria-label="Chiudi impostazioni">
-              ✕
-            </button>
-          </div>
+      {/* Top-left audio pebble: drawn on the canvas, made accessible by this focusable button over it.
+          pointer-events: none, so the mouse and the blade go to the canvas (tap-vs-swipe rule there). */}
+      {audioButtonBox && (
+        <button
+          type="button"
+          className="audio-pebble-a11y"
+          style={audioButtonBox}
+          aria-label={muted ? 'Audio disattivato' : 'Audio attivo'}
+          aria-keyshortcuts="A"
+          title={muted ? 'Audio disattivato (A)' : 'Audio attivo (A)'}
+          onClick={() => {
+            rendererRef.current?.audioPebble.triggerPress();
+            toggleMute();
+          }}
+          onFocus={() => {
+            if (rendererRef.current) rendererRef.current.audioPebble.focused = true;
+          }}
+          onBlur={() => {
+            if (rendererRef.current) rendererRef.current.audioPebble.focused = false;
+          }}
+        />
+      )}
+      {showMouseLabel && (
+        <p className="visually-hidden">
+          Modalità mouse · gioca con l’iPhone per l’esperienza completa
+        </p>
+      )}
 
-          <div className="lab-section">
-            <div className="lab-section-title">Controlli rapidi</div>
-            <div className="settings-quick-grid">
+      {/* Settings drawer: smooth still stone, Essentials + Avanzate */}
+      {showSettings && !showLanding && (
+        <aside className="lab-drawer geo-drawer" role="dialog" aria-label="Impostazioni">
+          <StoneSlab
+            seed={91}
+            jag={0.012}
+            points={72}
+            thickness={10}
+            base="#121016"
+            hairline="rgba(223, 232, 255, 0.14)"
+            ex={0.2}
+            ey={0.14}
+            className="geo-drawer-stone"
+          />
+          <div className="geo-drawer-inner">
+            <header className="geo-drawer-head">
+              <h2 className="geo-drawer-title">Impostazioni</h2>
               <button
                 type="button"
-                className={`btn-secondary ${!muted ? 'btn-setting-on' : ''}`}
-                onClick={toggleMute}
+                className="geo-close"
+                autoFocus
+                onClick={() => setShowSettings(false)}
+                aria-label="Chiudi impostazioni"
               >
-                {muted ? 'Audio: Muto' : 'Audio: Attivo'}
+                <EngravedCloseGlyph />
               </button>
+            </header>
 
-              {telemetry.controllerConnected && (
-                <button type="button" className="btn-secondary" onClick={handleRecenter}>
-                  Ricentra mirino (C)
-                </button>
-              )}
-
-              {!telemetry.controllerConnected && (
+            <section className="geo-section" aria-labelledby="geo-sec-connection">
+              <h3 className="geo-section-title" id="geo-sec-connection">Connessione</h3>
+              <div className="geo-status">
+                <span className={`geo-status-gem ${connection.lit ? 'is-lit' : ''}`} aria-hidden="true" />
+                <span className="geo-status-text">{connection.text}</span>
+              </div>
+              <div className="geo-pebble-row">
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="geo-pebble-btn"
                   onClick={() => {
                     soundRef.current?.unlock();
                     setShowSettings(false);
@@ -992,137 +1117,188 @@ export function HostPage() {
                 >
                   Collega iPhone (QR)
                 </button>
-              )}
+                <button
+                  type="button"
+                  className="geo-pebble-btn"
+                  onClick={handleRecenter}
+                  disabled={!telemetry.controllerConnected}
+                  aria-keyshortcuts="C"
+                  title={telemetry.controllerConnected ? 'Ricentra il mirino (C)' : 'Collega l’iPhone per ricentrare'}
+                >
+                  Ricentra <span className="geo-kbd" aria-hidden="true">C</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={tuning.mouseMode}
+                aria-keyshortcuts="M"
+                className={`geo-switch ${tuning.mouseMode ? 'is-on' : ''}`}
+                onClick={() => updateTuning({ mouseMode: !tuning.mouseMode })}
+              >
+                <span className="geo-switch-label">Mouse</span>
+                <span className="geo-switch-state">{tuning.mouseMode ? 'ON' : 'OFF'}</span>
+                <span className="geo-socket" aria-hidden="true">
+                  <span className="geo-socket-gem" />
+                </span>
+                <span className="geo-kbd" aria-hidden="true">M</span>
+              </button>
+            </section>
+
+            <section className="geo-section" aria-labelledby="geo-sec-control">
+              <h3 className="geo-section-title" id="geo-sec-control">Controllo</h3>
+
+              <div className="geo-slider">
+                <div className="geo-slider-head">
+                  <label htmlFor="geo-gesture">Ampiezza del gesto</label>
+                  <output htmlFor="geo-gesture">{gestureWidthLabel(tuning.halfFovXDeg)}</output>
+                </div>
+                <input
+                  id="geo-gesture"
+                  className="geo-range"
+                  type="range"
+                  {...CONTROL_SLIDERS.halfFovXDeg}
+                  value={tuning.halfFovXDeg}
+                  style={{ '--fill': `${rangeFillPct(tuning.halfFovXDeg, CONTROL_SLIDERS.halfFovXDeg)}%` } as React.CSSProperties}
+                  aria-valuetext={gestureWidthLabel(tuning.halfFovXDeg)}
+                  aria-describedby="geo-gesture-help"
+                  onChange={(e) => updateTuning({ halfFovXDeg: Number(e.target.value) })}
+                />
+                <p className="geo-help" id="geo-gesture-help">Quanto muovi il polso per attraversare lo schermo.</p>
+              </div>
+
+              <div className="geo-slider">
+                <div className="geo-slider-head">
+                  <label htmlFor="geo-stability">Stabilità</label>
+                  <output htmlFor="geo-stability">{stabilityLabel(tuning.minCutoff)}</output>
+                </div>
+                <input
+                  id="geo-stability"
+                  className="geo-range"
+                  type="range"
+                  {...CONTROL_SLIDERS.minCutoff}
+                  value={tuning.minCutoff}
+                  style={{ '--fill': `${rangeFillPct(tuning.minCutoff, CONTROL_SLIDERS.minCutoff)}%` } as React.CSSProperties}
+                  aria-valuetext={stabilityLabel(tuning.minCutoff)}
+                  aria-describedby="geo-stability-help"
+                  onChange={(e) => updateTuning({ minCutoff: Number(e.target.value) })}
+                />
+                <div className="geo-scale" id="geo-stability-help">
+                  <span>più stabile</span>
+                  <span aria-hidden="true">↔</span>
+                  <span>più reattivo</span>
+                </div>
+              </div>
+
+              <div className="geo-slider">
+                <div className="geo-slider-head">
+                  <label htmlFor="geo-slash">Forza del taglio</label>
+                  <output htmlFor="geo-slash">{slashStrengthLabel(tuning.slashSpeedThreshold)}</output>
+                </div>
+                <input
+                  id="geo-slash"
+                  className="geo-range"
+                  type="range"
+                  {...CONTROL_SLIDERS.slashSpeedThreshold}
+                  value={tuning.slashSpeedThreshold}
+                  style={{ '--fill': `${rangeFillPct(tuning.slashSpeedThreshold, CONTROL_SLIDERS.slashSpeedThreshold)}%` } as React.CSSProperties}
+                  aria-valuetext={slashStrengthLabel(tuning.slashSpeedThreshold)}
+                  aria-describedby="geo-slash-help"
+                  onChange={(e) => updateTuning({ slashSpeedThreshold: Number(e.target.value) })}
+                />
+                <p className="geo-help" id="geo-slash-help">Quanto deve essere deciso il colpo per tagliare.</p>
+              </div>
 
               <button
                 type="button"
-                className={`btn-secondary ${tuning.mouseMode ? 'btn-setting-on' : ''}`}
-                onClick={() => updateTuning({ mouseMode: !tuning.mouseMode })}
+                className="geo-text-btn"
+                onClick={() => updateTuning({ ...DEFAULT_TUNING, mouseMode: tuning.mouseMode })}
               >
-                {tuning.mouseMode ? 'Mouse: ON (M)' : 'Mouse: OFF (M)'}
+                Ripristina predefiniti
               </button>
-            </div>
-          </div>
+            </section>
 
-          <div className="lab-section">
-            <div className="lab-section-title">Connessione & Telemetria</div>
-            <div className="lab-grid-stats">
-              <div className="stat-box">
-                <span>Trasporto</span>
-                <strong>{transportLabel}</strong>
-              </div>
-              <div className="stat-box">
-                <span>RTT Ping</span>
-                <strong>{telemetry.rttMs} ms</strong>
-              </div>
-              <div className="stat-box">
-                <span>Frequenza</span>
-                <strong>{telemetry.hz} Hz</strong>
-              </div>
-              <div className="stat-box">
-                <span>Persi</span>
-                <strong>{telemetry.droppedPackets}</strong>
-              </div>
-            </div>
-
-            <label className="lab-toggle">
-              <input
-                type="checkbox"
-                checked={telemetry.preferWebRTC}
-                onChange={(e) => transportRef.current?.setPreferWebRTC(e.target.checked)}
-              />
-              <span>Usa WebRTC DataChannel P2P</span>
-            </label>
-
-            <div className="mono-readout">
-              <div>
-                Yaw / Pitch / Roll:{' '}
-                <strong>
-                  {readout.yawDeg.toFixed(1)}° / {readout.pitchDeg.toFixed(1)}° / {readout.rollDeg.toFixed(1)}°
-                </strong>
-              </div>
-              <div>
-                Velocità: <strong>{readout.speed.toFixed(2)}</strong>/s{' '}
-                {readout.isSlashing ? <span className="tag-slash">SLASH</span> : null}
-              </div>
-              <div>
-                Gyro: <strong>{readout.angularSpeedDeg.toFixed(0)}°/s</strong> • Accel:{' '}
-                <strong>{readout.linearAccelMag.toFixed(1)} m/s²</strong>
-              </div>
-            </div>
-          </div>
-
-          <div className="lab-section">
-            <div className="lab-section-title">Taratura 1€ Filter & Sensibilità</div>
-
-            <label className="slider-row">
-              <div className="slider-label">
-                <span>Cono Orizzontale</span>
-                <strong>±{tuning.halfFovXDeg.toFixed(0)}°</strong>
-              </div>
-              <input
-                type="range"
-                min={14}
-                max={48}
-                step={1}
-                value={tuning.halfFovXDeg}
-                onChange={(e) => updateTuning({ halfFovXDeg: Number(e.target.value) })}
-              />
-            </label>
-
-            <label className="slider-row">
-              <div className="slider-label">
-                <span>minCutoff (stabilità)</span>
-                <strong>{tuning.minCutoff.toFixed(2)} Hz</strong>
-              </div>
-              <input
-                type="range"
-                min={0.3}
-                max={5.0}
-                step={0.1}
-                value={tuning.minCutoff}
-                onChange={(e) => updateTuning({ minCutoff: Number(e.target.value) })}
-              />
-            </label>
-
-            <label className="slider-row">
-              <div className="slider-label">
-                <span>beta (reattività)</span>
-                <strong>{tuning.beta.toFixed(1)}</strong>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={24}
-                step={0.5}
-                value={tuning.beta}
-                onChange={(e) => updateTuning({ beta: Number(e.target.value) })}
-              />
-            </label>
-
-            <label className="slider-row">
-              <div className="slider-label">
-                <span>Soglia Auto-Slash</span>
-                <strong>{tuning.slashSpeedThreshold.toFixed(2)}</strong>
-              </div>
-              <input
-                type="range"
-                min={0.5}
-                max={3.2}
-                step={0.05}
-                value={tuning.slashSpeedThreshold}
-                onChange={(e) => updateTuning({ slashSpeedThreshold: Number(e.target.value) })}
-              />
-            </label>
-          </div>
-
-          <div className="lab-actions">
-            <button
-              className="btn-secondary"
-              onClick={() => updateTuning({ ...DEFAULT_TUNING, mouseMode: tuning.mouseMode })}
+            <details
+              className="geo-advanced"
+              open={advancedOpen}
+              onToggle={(e) => {
+                const open = e.currentTarget.open;
+                setAdvancedOpen(open);
+                writeAdvancedOpen(safeStorage(), open);
+              }}
             >
-              Reset Default
-            </button>
+              <summary className="geo-advanced-summary">
+                <span className="geo-section-title">Avanzate</span>
+                <span className="geo-advanced-chevron" aria-hidden="true" />
+              </summary>
+              <div className="geo-advanced-body">
+                <dl className="geo-stats">
+                  <div>
+                    <dt>Trasporto</dt>
+                    <dd>{transportLabel}</dd>
+                  </div>
+                  <div>
+                    <dt>RTT</dt>
+                    <dd>{telemetry.rttMs} ms</dd>
+                  </div>
+                  <div>
+                    <dt>Frequenza</dt>
+                    <dd>{telemetry.hz} Hz</dd>
+                  </div>
+                  <div>
+                    <dt>Persi</dt>
+                    <dd>{telemetry.droppedPackets}</dd>
+                  </div>
+                </dl>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={telemetry.preferWebRTC}
+                  className={`geo-switch ${telemetry.preferWebRTC ? 'is-on' : ''}`}
+                  onClick={() => transportRef.current?.setPreferWebRTC(!telemetry.preferWebRTC)}
+                >
+                  <span className="geo-switch-label">WebRTC P2P</span>
+                  <span className="geo-switch-state">{telemetry.preferWebRTC ? 'ON' : 'OFF'}</span>
+                  <span className="geo-socket" aria-hidden="true">
+                    <span className="geo-socket-gem" />
+                  </span>
+                </button>
+
+                <div className="geo-slider">
+                  <div className="geo-slider-head">
+                    <label htmlFor="geo-beta">Reattività (beta)</label>
+                    <output htmlFor="geo-beta" className="geo-mono">{tuning.beta.toFixed(1)}</output>
+                  </div>
+                  <input
+                    id="geo-beta"
+                    className="geo-range"
+                    type="range"
+                    {...CONTROL_SLIDERS.beta}
+                    value={tuning.beta}
+                    style={{ '--fill': `${rangeFillPct(tuning.beta, CONTROL_SLIDERS.beta)}%` } as React.CSSProperties}
+                    onChange={(e) => updateTuning({ beta: Number(e.target.value) })}
+                  />
+                </div>
+
+                <div className="geo-readout">
+                  <div>
+                    Yaw / Pitch / Roll{' '}
+                    <strong>
+                      {readout.yawDeg.toFixed(1)}° / {readout.pitchDeg.toFixed(1)}° / {readout.rollDeg.toFixed(1)}°
+                    </strong>
+                  </div>
+                  <div>
+                    Velocità <strong>{readout.speed.toFixed(2)}</strong>/s{' '}
+                    {readout.isSlashing ? <span className="geo-tag-slash">SLASH</span> : null}
+                  </div>
+                  <div>
+                    Gyro <strong>{readout.angularSpeedDeg.toFixed(0)}°/s</strong> · Accel{' '}
+                    <strong>{readout.linearAccelMag.toFixed(1)} m/s²</strong>
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
         </aside>
       )}

@@ -17,6 +17,9 @@ import { menuCardFootprint, menuCardRect, type FruitEntity, type GameHudSnapshot
 import fs from 'node:fs';
 import type { ControllerState } from '../src/client/input/controllerPipeline.js';
 import { buildRimTeeth } from '../src/client/world/sky.js';
+import { audioPebbleBox, audioPebbleSlot, mouseLabelBox, mouseLabelVisible, MOUSE_LABEL_PX } from '../src/client/games/fruitNinja/hud/audioPebble.js';
+import { pausePebbleBox } from '../src/client/games/fruitNinja/hud/pausePebble.js';
+import { uiScale } from '../src/client/world/rockSprite.js';
 
 function card(id: number, action: MenuAction, x: number, extra: Partial<FruitEntity> = {}): FruitEntity {
   return {
@@ -307,4 +310,67 @@ test('closing the leaderboard (refreshActiveOrbs) keeps the cards, no re-creatio
     engine.refreshActiveOrbs();
     assert.deepEqual(engine.update(0.016, 5016, idle, false, false).entities.map((e) => [e.id, e.spawnedAtMs]), ids);
   });
+});
+
+/* ---------------- Task 11: top-left audio pebble + mouse-mode label ---------------- */
+
+test('audio pebble: the gear pebble\'s twin (same size), top-left; hidden while playing', () => {
+  for (const [w, h] of TARGET_VIEWPORTS) {
+    const ui = uiScale(w, h);
+    const gear = pausePebbleBox(w, ui);
+    const a = audioPebbleBox(w, ui, 'corner');
+    assert.equal(a.w, gear.w);
+    assert.equal(a.h, gear.h);
+    assert.equal(a.y, gear.y);
+    assert.equal(a.x, w - gear.x - gear.w, `${w}x${h} mirrored margin`);
+  }
+  assert.equal(audioPebbleSlot('playing'), 'hidden');
+  assert.equal(audioPebbleSlot('paused'), 'score');
+  for (const p of ['menu', 'gameover', 'lab']) assert.equal(audioPebbleSlot(p), 'corner');
+  assert.equal(mouseLabelVisible('menu', true), true);
+  assert.equal(mouseLabelVisible('gameover', true), true);
+  assert.equal(mouseLabelVisible('menu', false), false);
+  assert.equal(mouseLabelVisible('playing', true), false);
+  assert.equal(mouseLabelVisible('paused', true), false);
+  assert.ok(MOUSE_LABEL_PX >= 14);
+});
+
+test('menu layout: audio pebble and mouse label never touch the title, cards, plaque or gear pebble', () => {
+  for (const [w, h] of TARGET_VIEWPORTS) {
+    const L = computeMenuLayout(w, h);
+    const tag = `${w}x${h}`;
+    const ui = uiScale(w, h);
+    const a = audioPebbleBox(w, ui, 'corner');
+    const m = mouseLabelBox(w, ui);
+    // the layout's boxes are the real ones, padded for float / hover
+    assert.ok(L.audio.left <= a.x && L.audio.right >= a.x + a.w && L.audio.top <= a.y && L.audio.bottom >= a.y + a.h, `${tag} audio box`);
+    assert.ok(L.mouseLabel.left <= m.x && L.mouseLabel.right >= m.x + m.w && L.mouseLabel.bottom >= m.y + m.h, `${tag} label box`);
+    assert.ok(L.mouseLabel.top >= L.audio.top, `${tag} label under the pebble`);
+    for (const [name, b] of [['title', L.title], ['cards', L.cards], ['plaque', L.plaque], ['gear', L.pebble], ['footer', L.footer]] as const) {
+      assertApart(L.audio, b, `${tag} audio/${name}`);
+      assertApart(L.mouseLabel, b, `${tag} mouse label/${name}`);
+    }
+    assert.ok(m.x >= 0 && m.y + m.h <= h, `${tag} label on screen`);
+  }
+});
+
+test('pause and game over: the audio pebble keeps clear of the HUD, cards, dock and gear pebble', () => {
+  for (const [w, h] of TARGET_VIEWPORTS) {
+    const tag = `${w}x${h}`;
+    const P = computePauseLayout(w, h);
+    const [score, lives, gear, audio] = P.hud;
+    assert.ok(audio, `${tag} pause reserves the audio pebble`);
+    assertApart(audio, score, `${tag} pause audio/score`);
+    assertApart(audio, lives, `${tag} pause audio/lives`);
+    assertApart(audio, gear, `${tag} pause audio/gear`);
+    assertApart(audio, P.cards, `${tag} pause audio/cards`);
+    for (const classic of [true, false]) {
+      const G = computeGameOverLayout(w, h, classic);
+      for (const [name, b] of [['audio', G.audio], ['label', G.mouseLabel]] as const) {
+        assertApart(b, G.cards, `${tag} gameover ${name}/cards`);
+        assertApart(b, G.pebble, `${tag} gameover ${name}/gear`);
+        if (G.dock) assertApart(b, G.dock, `${tag} gameover ${name}/dock`);
+      }
+    }
+  }
 });

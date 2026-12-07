@@ -10,6 +10,9 @@ export interface OutlineSpec {
   seed: number;
   jag: number;
   points: number;
+  /** Superellipse exponents (default 0.45 / 0.7); smaller = squarer corners. */
+  ex?: number;
+  ey?: number;
 }
 
 export function roughOutline(spec: OutlineSpec): Vec2[] {
@@ -21,8 +24,8 @@ export function roughOutline(spec: OutlineSpec): Vec2[] {
     const s = Math.sin(a);
     const j = 1 + (rng() - 0.5) * 2 * spec.jag;
     out.push([
-      spec.cx + Math.sign(c) * Math.abs(c) ** 0.45 * (spec.w / 2) * j,
-      spec.cy + Math.sign(s) * Math.abs(s) ** 0.7 * (spec.h / 2) * j,
+      spec.cx + Math.sign(c) * Math.abs(c) ** (spec.ex ?? 0.45) * (spec.w / 2) * j,
+      spec.cy + Math.sign(s) * Math.abs(s) ** (spec.ey ?? 0.7) * (spec.h / 2) * j,
     ]);
   }
   return out;

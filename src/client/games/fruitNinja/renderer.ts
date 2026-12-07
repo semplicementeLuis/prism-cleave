@@ -8,6 +8,7 @@ import { GeodeSky } from '../../world/sky.js';
 import { TitleSlab } from '../../world/titleSlab.js';
 import { LightMotes } from './hud/lightMotes.js';
 import { LivesRock } from './hud/livesRock.js';
+import { AudioPebble } from './hud/audioPebble.js';
 import { PausePebble } from './hud/pausePebble.js';
 import { ScoreLedger } from './hud/scoreLedger.js';
 import { ScoreStone } from './hud/scoreStone.js';
@@ -90,6 +91,8 @@ export class FruitNinjaRenderer {
   private readonly motion = motionScale();
   private readonly sky = new GeodeSky();
   readonly pausePebble = new PausePebble();
+  /** Top-left audio pebble: HostPage pushes muted / mouseMode into it and hit-tests it. */
+  readonly audioPebble = new AudioPebble();
   private readonly livesRock = new LivesRock(this.motion);
   private readonly scoreStone = new ScoreStone(this.motion);
   private readonly motes = new LightMotes();
@@ -566,6 +569,7 @@ export class FruitNinjaRenderer {
     this.livesRock.layout(width, height, ui, nowMs);
     this.scoreStone.layout(width, height, ui, nowMs);
     this.pausePebble.layout(width, height, ui, nowMs);
+    this.audioPebble.layout(width, height, ui, scene.hud.phase, nowMs);
     const dt = this.hudLastMs < 0 ? 0 : Math.max(0, Math.min(0.1, (nowMs - this.hudLastMs) * 0.001));
     this.hudLastMs = nowMs;
     this.livesRock.sync(scene);
@@ -575,6 +579,7 @@ export class FruitNinjaRenderer {
     this.pausePebble.visible = true;
     this.pausePebble.mode = scene.hud.phase === 'playing' ? 'pause' : 'settings';
     this.pausePebble.update(dt);
+    this.audioPebble.update(dt);
   }
 
   private drawGeodeHud(ctx: CanvasRenderingContext2D, scene: RenderScene): void {
@@ -588,6 +593,7 @@ export class FruitNinjaRenderer {
     this.livesRock.draw(ctx, t, parX, parY, m, shake);
     this.scoreStone.draw(ctx, t, parX, parY, m, shake);
     this.pausePebble.draw(ctx, t, parX, parY, m, shake);
+    this.audioPebble.draw(ctx, t, parX, parY, m, shake);
     if (hud.phase === 'playing' || hud.phase === 'paused') {
       ctx.save();
       if (hud.phase === 'paused') {
@@ -613,7 +619,9 @@ export class FruitNinjaRenderer {
       const hasPtr = ctrl.connected || ctrl.source === 'mouse';
       const parX = hasPtr ? (ctrl.x - 0.5) * 2 : 0;
       const parY = hasPtr ? (ctrl.y - 0.5) * 2 : 0;
-      this.pausePebble.draw(ctx, t, parX, parY, this.motion, { x: scene.shakeX * 0.5, y: scene.shakeY * 0.5, rotDeg: 0 });
+      const cornerShake = { x: scene.shakeX * 0.5, y: scene.shakeY * 0.5, rotDeg: 0 };
+      this.pausePebble.draw(ctx, t, parX, parY, this.motion, cornerShake);
+      this.audioPebble.draw(ctx, t, parX, parY, this.motion, cornerShake);
       return;
     }
 
@@ -634,7 +642,9 @@ export class FruitNinjaRenderer {
       const hasPtr = ctrl.connected || ctrl.source === 'mouse';
       const parX = hasPtr ? (ctrl.x - 0.5) * 2 : 0;
       const parY = hasPtr ? (ctrl.y - 0.5) * 2 : 0;
-      this.pausePebble.draw(ctx, t, parX, parY, this.motion, { x: scene.shakeX * 0.5, y: scene.shakeY * 0.5, rotDeg: 0 });
+      const cornerShake = { x: scene.shakeX * 0.5, y: scene.shakeY * 0.5, rotDeg: 0 };
+      this.pausePebble.draw(ctx, t, parX, parY, this.motion, cornerShake);
+      this.audioPebble.draw(ctx, t, parX, parY, this.motion, cornerShake);
       return;
     }
 

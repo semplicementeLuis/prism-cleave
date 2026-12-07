@@ -1,6 +1,7 @@
 import { clamp } from '../../../shared/math.js';
-import { hudWidth, uiScale } from '../../world/rockSprite.js';
+import { uiScale } from '../../world/rockSprite.js';
 import { titleSlabBox, titleSlabDefaults } from '../../world/titleSlab.js';
+import { audioPebbleBox, mouseLabelBox } from './hud/audioPebble.js';
 import { livesRockBox } from './hud/livesRock.js';
 import { pausePebbleBox } from './hud/pausePebble.js';
 import { scoreStoneBox } from './hud/scoreStone.js';
@@ -68,8 +69,6 @@ const RIM_SAFE_FRAC = 0.875;
 const TITLE_PAD = 9;
 /** HUD fragment float + parallax + hover margin (CSS px). */
 const HUD_PAD = 8;
-/** Task 11 puts a small audio pebble and a "mouse mode" label top-left: room for a pebble + a label. */
-const TOP_LEFT_LABEL_W = 150;
 
 /** Large screens grow the composition a little (≤ 1.2) instead of leaving small cards in the middle. */
 function growth(w: number, h: number): number {
@@ -89,12 +88,18 @@ function pebbleBox(w: number, h: number): Box {
   return pad(pausePebbleBox(w, uiScale(w, h)), HUD_PAD);
 }
 
-/** Room kept free top-left for Task 11 (audio pebble + mouse-mode label). */
-function topLeftReserve(w: number, h: number): Box {
-  const margin = 0.02 * w;
-  const pw = hudWidth(0.072, uiScale(w, h), 72);
-  const ph = (pw * 84) / 90;
-  return { left: margin - HUD_PAD, top: margin - HUD_PAD, right: margin + pw + 8 + TOP_LEFT_LABEL_W + HUD_PAD, bottom: margin + ph + HUD_PAD };
+/** Top-left audio pebble in its corner (padded like the gear pebble). */
+function audioBox(w: number, h: number): Box {
+  return pad(audioPebbleBox(w, uiScale(w, h), 'corner'), HUD_PAD);
+}
+
+/** The mouse-mode line under it (it floats with the pebble: same padding). */
+function labelBox(w: number, h: number): Box {
+  return pad(mouseLabelBox(w, uiScale(w, h)), HUD_PAD);
+}
+
+function union(a: Box, b: Box): Box {
+  return { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) };
 }
 
 /** Width-driven row (the pre-Task-10 rule): margins, gap and card width from the region width. */
@@ -242,6 +247,9 @@ export interface MenuLayout extends RowLayout {
   footer: Box;
   footerY: number;
   pebble: Box;
+  /** Top-left audio pebble and the mouse-mode label under it (always reserved: M never moves the cards). */
+  audio: Box;
+  mouseLabel: Box;
   topLeftReserve: Box;
 }
 
@@ -252,9 +260,11 @@ export interface MenuLayout extends RowLayout {
 export function computeMenuLayout(w: number, h: number): MenuLayout {
   const g = growth(w, h);
   const pebble = pebbleBox(w, h);
-  const tl = topLeftReserve(w, h);
+  const audio = audioBox(w, h);
+  const mouseLabel = labelBox(w, h);
+  const tl = union(audio, mouseLabel);
 
-  // title: centred between the corner reserves (Task 11 top-left, settings pebble top-right)
+  // title: centred between the corner reserves (audio pebble + label top-left, settings pebble top-right)
   const d = titleSlabDefaults(w, h);
   const titleVw = Math.min(d.vw, w - 2 * (Math.max(tl.right, w - pebble.left) + GAP));
   const tb = titleSlabBox(titleVw, d.titleMid);
@@ -291,12 +301,14 @@ export function computeMenuLayout(w: number, h: number): MenuLayout {
     footer,
     footerY,
     pebble,
+    audio,
+    mouseLabel,
     topLeftReserve: tl,
   };
 }
 
 export interface PauseLayout extends RowLayout {
-  /** Score stone, lives slab, settings pebble (padded). */
+  /** Score stone, lives slab, settings pebble, audio pebble beside the score stone (padded). */
   hud: Box[];
 }
 
@@ -304,7 +316,12 @@ export interface PauseLayout extends RowLayout {
 export function computePauseLayout(w: number, h: number): PauseLayout {
   const g = growth(w, h);
   const ui = uiScale(w, h);
-  const hud = [pad(scoreStoneBox(w, ui), HUD_PAD), pad(livesRockBox(w, ui), HUD_PAD), pebbleBox(w, h)];
+  const hud = [
+    pad(scoreStoneBox(w, ui), HUD_PAD),
+    pad(livesRockBox(w, ui), HUD_PAD),
+    pebbleBox(w, h),
+    pad(audioPebbleBox(w, ui, 'score'), HUD_PAD),
+  ];
   const minDim = Math.min(w, h);
   const fit = fitRow({
     count: 2,
@@ -331,22 +348,26 @@ export function gameOverDock(w: number, h: number): Box | null {
 export interface GameOverLayout extends RowLayout {
   dock: Box | null;
   pebble: Box;
+  audio: Box;
+  mouseLabel: Box;
 }
 
 /** Game over: RIGIOCA / MENU (+ the docked leaderboard in Classic). */
 export function computeGameOverLayout(w: number, h: number, classic: boolean): GameOverLayout {
   const g = growth(w, h);
   const pebble = pebbleBox(w, h);
+  const audio = audioBox(w, h);
+  const mouseLabel = labelBox(w, h);
   const minDim = Math.min(w, h);
   const fit = fitRow({
     count: 2,
     row: classic ? computeClassicGameOverLayout(w) : computeRowLayoutInRegion(2, 0, w, 250 * g, 165, 32 * g),
     radius: (cw) => clamp(Math.min(minDim * 0.056, cw * 0.22), 30, 46 * (classic ? 1 : g)),
     cyPref: h * 0.52,
-    top: Math.max(pebble.bottom, h * 0.08) + GAP,
+    top: Math.max(pebble.bottom, audio.bottom, mouseLabel.bottom, h * 0.08) + GAP,
     bottom: h * RIM_SAFE_FRAC,
   });
-  return { ...fit, dock: classic ? gameOverDock(w, h) : null, pebble };
+  return { ...fit, dock: classic ? gameOverDock(w, h) : null, pebble, audio, mouseLabel };
 }
 
 /**

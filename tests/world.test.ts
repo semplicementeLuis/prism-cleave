@@ -75,6 +75,12 @@ test('HUD_FLOATS respect the amplitude bound and motionScale is 1 in Node', () =
   }
   assert.equal(motionScale(), 1);
 });
+test('the audio pebble has its own float, out of step with the gear pebble', () => {
+  const a = HUD_FLOATS.audio, g = HUD_FLOATS.pause;
+  assert.ok(a, 'HUD_FLOATS.audio');
+  assert.notEqual(a.phase, g.phase);
+  assert.notEqual(a.periodY, g.periodY);
+});
 
 test('gemsToEject handles single and multi-life losses from the right', () => {
   assert.deepEqual(gemsToEject(3, 2), [2]);

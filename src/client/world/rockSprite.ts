@@ -5,7 +5,7 @@ import { rgba, shadeHex } from '../ui/gemMath.js';
 import { polygon } from '../ui/gemCanvas.js';
 
 /** A floating basalt fragment, in its own "rock units" (vw × vh). */
-export interface RockSpec { vw: number; vh: number; outline: OutlineSpec; thickness: number; vein?: boolean }
+export interface RockSpec { vw: number; vh: number; outline: OutlineSpec; thickness: number; vein?: boolean; /** Top-face base colour (default STONE_BASE). */ base?: string }
 export interface RockSprite { canvas: HTMLCanvasElement; vw: number; vh: number; scale: number }
 
 export const FONT_SERIF = `'Cinzel', 'Trajan Pro', Georgia, serif`;
@@ -113,7 +113,7 @@ export function renderRockSprite(spec: RockSpec, scale: number): RockSprite {
   ctx.save();
   path(ctx, top);
   ctx.clip();
-  ctx.fillStyle = STONE_BASE;
+  ctx.fillStyle = spec.base ?? STONE_BASE;
   ctx.fillRect(0, 0, spec.vw, spec.vh);
   const pat = ctx.createPattern(texture(), 'repeat');
   if (pat) {
