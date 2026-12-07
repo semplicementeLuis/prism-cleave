@@ -4,6 +4,8 @@ import { mulberry32, valueNoise2D } from '../src/client/world/random.js';
 import { roughOutline } from '../src/client/world/rockShape.js';
 import { FloatBody, HUD_FLOATS, motionScale } from '../src/client/world/floatBody.js';
 import { newGem, gemsToEject, ejectGem, riseGem, stepGem } from '../src/client/games/fruitNinja/hud/gemFlight.js';
+import { ScoreLedger } from '../src/client/games/fruitNinja/hud/scoreLedger.js';
+import { LightMotes, motePosition } from '../src/client/games/fruitNinja/hud/lightMotes.js';
 
 test('mulberry32 is deterministic per seed and stays in [0,1)', () => {
   const a = mulberry32(7), b = mulberry32(7), c = mulberry32(8);
@@ -92,4 +94,28 @@ test('rise from eject or gone settles exactly in the socket', () => {
     assert.equal(ev, 'settled');
     assert.deepEqual([g.mode, g.x, g.y, g.rotDeg, g.scale, g.opacity], ['set', 0, 0, 0, 1, 1]);
   }
+});
+
+test('ScoreLedger never loses or doubles points and flushes at game over', () => {
+  const l = new ScoreLedger();
+  l.send(1); l.send(3);
+  assert.equal(l.display(4), 0);
+  l.arrive(1); assert.equal(l.display(4), 1);
+  l.flush(); assert.equal(l.display(4), 4);
+  l.arrive(3); assert.equal(l.display(4), 4);
+});
+
+test('LightMotes deliver exactly the points spawned, along a path that ends on target', () => {
+  const lm = new LightMotes(); const rng = mulberry32(9);
+  lm.spawn({ x: 600, y: 500 }, { x: 90, y: 60 }, '#ff3d6e', 3, rng);
+  let total = 0; for (let i = 0; i < 120; i++) for (const a of lm.step(1 / 60)) total += a.points;
+  assert.equal(total, 3);
+  const m = { x0: 0, y0: 0, cx: 50, cy: -50, tx: 100, ty: 0, t: 1, dur: 1, color: '#fff', points: 1 };
+  assert.deepEqual(motePosition(m), { x: 100, y: 0 });
+});
+
+test('LightMotes.clear returns undelivered points', () => {
+  const lm = new LightMotes(); lm.spawn({ x: 0, y: 0 }, { x: 10, y: 10 }, '#fff', 5, mulberry32(1));
+  lm.step(0.1);
+  assert.equal(lm.clear(), 5);
 });
