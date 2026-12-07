@@ -3,6 +3,7 @@ import test from 'node:test';
 import { mulberry32, valueNoise2D } from '../src/client/world/random.js';
 import { roughOutline } from '../src/client/world/rockShape.js';
 import { FloatBody, HUD_FLOATS, motionScale } from '../src/client/world/floatBody.js';
+import { newGem, gemsToEject, ejectGem, riseGem, stepGem } from '../src/client/games/fruitNinja/hud/gemFlight.js';
 
 test('mulberry32 is deterministic per seed and stays in [0,1)', () => {
   const a = mulberry32(7), b = mulberry32(7), c = mulberry32(8);
@@ -65,4 +66,30 @@ test('HUD_FLOATS respect the amplitude bound and motionScale is 1 in Node', () =
     }
   }
   assert.equal(motionScale(), 1);
+});
+
+test('gemsToEject handles single and multi-life losses from the right', () => {
+  assert.deepEqual(gemsToEject(3, 2), [2]);
+  assert.deepEqual(gemsToEject(3, 0), [2, 1, 0]);
+  assert.deepEqual(gemsToEject(2, 2), []);
+  assert.deepEqual(gemsToEject(1, 3), []);
+});
+test('ejected gem pops toward camera, falls toward the geode and vanishes', () => {
+  const g = newGem(); ejectGem(g, 2, 3, mulberry32(1));
+  let peak = 1, ev = null, t = 0;
+  while (!ev && t < 3) { ev = stepGem(g, 1 / 60); t += 1 / 60; peak = Math.max(peak, g.scale); }
+  assert.equal(ev, 'vanished'); assert.equal(g.mode, 'gone');
+  assert.ok(peak >= 1.2 && peak <= 1.3);
+  assert.ok(t > 1.3 && t < 1.7);
+  assert.ok(g.y > 0);
+});
+test('rise from eject or gone settles exactly in the socket', () => {
+  for (const pre of ['eject', 'gone'] as const) {
+    const g = newGem(); ejectGem(g, 0, 3, mulberry32(2)); stepGem(g, 0.3);
+    if (pre === 'gone') while (stepGem(g, 1 / 60) !== 'vanished');
+    riseGem(g, 0.14, 500, -30);
+    let ev = null; for (let i = 0; i < 120 && !ev; i++) ev = stepGem(g, 1 / 60);
+    assert.equal(ev, 'settled');
+    assert.deepEqual([g.mode, g.x, g.y, g.rotDeg, g.scale, g.opacity], ['set', 0, 0, 0, 1, 1]);
+  }
 });
