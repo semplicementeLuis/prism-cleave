@@ -81,3 +81,13 @@ test('menuCardFootprint covers the full hover zoom (about the cavity) plus the f
   assert.ok(CARD_DRAW_PAD >= c.ampX + 0.4 * c.parallaxPx + tilt * 354 * 0.64);
   assert.ok(CARD_DRAW_PAD >= c.ampY * 1.35 + 0.4 * c.parallaxPx * 0.6 + tilt * 136);
 });
+
+test('menuCardRect under reduced motion: no rise, a fade of at most 200 ms', async () => {
+  const { menuCardRect, menuCardMetrics } = await import('../src/client/games/fruitNinja/types.js');
+  const card = { id: 1, kind: 'watermelon', x: 900, y: 360, anchorX: 900, anchorY: 360, vx: 0, vy: 0, radius: 40, rotX: 0, rotY: 0, rotZ: 0, vrX: 0, vrY: 0, vrZ: 0, spawnedAtMs: 1000, enteredScreen: true, menuAction: 'resume', menuCardWidth: 220 } as never;
+  const { fruitOffset } = menuCardMetrics(220, 40);
+  const mid = menuCardRect(card, 1090, 1280, 0)!;
+  assert.ok(mid.appear > 0 && mid.appear < 1);
+  assert.equal(mid.y, 360 - fruitOffset);
+  assert.equal(menuCardRect(card, 1200, 1280, 0)!.appear, 1);
+});

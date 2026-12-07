@@ -1,5 +1,6 @@
 import { FloatBody, HUD_FLOATS } from './floatBody.js';
 import { deviceRatio, drawEngraved, fillTracked, fontsEpoch, FONT_SERIF, FONT_UI, renderRockSprite, type RockSprite } from './rockSprite.js';
+import { quantizeWidth, SettledKeys } from './spriteCache.js';
 
 const TITLE = 'PRISM CLEAVE';
 const EYEBROW = 'CRYSTAL MOTION ARCADE';
@@ -16,51 +17,68 @@ export function glintDue(prevRotDeg: number, rotDeg: number, prevVel: number, ve
   return prevVel < 0 && vel >= 0 && Math.min(prevRotDeg, rotDeg) < 0;
 }
 
-function makeCanvas(w: number, h: number): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, w);
-  c.height = Math.max(1, h);
-  return c;
+/** Size a reusable canvas (allocated once; only its backing store is resized on a re-bake). */
+function sized(c: HTMLCanvasElement | null, w: number, h: number): HTMLCanvasElement {
+  const out = c ?? document.createElement('canvas');
+  if (out.width !== w) out.width = Math.max(1, w);
+  if (out.height !== h) out.height = Math.max(1, h);
+  return out;
 }
+
+/** A pause longer than this (menu hidden) resets the tilt history so no stale glint fires. */
+const RESUME_GAP_SEC = 0.25;
 
 /** "PRISM CLEAVE" engraved and lit on a wide thin floating slab; the star glints at the leftmost tilt. */
 export class TitleSlab {
   private body = new FloatBody(HUD_FLOATS.title);
   private cx = 0; private cy = 0;
-  private vw = 0; private vh = 0;
+  /** Current slab width on screen (CSS px). */
+  private vw = 0;
+  /** What the sprite was baked at: width, height, title size and baseline (CSS px). */
+  private bw = 0; private bh = 0;
   private size = 40;
   private eyebrow = 12;
   private titleY = 0;
   private key = '';
+  private settle = new SettledKeys();
   private sprite: RockSprite | null = null;
   /** Opaque lit letters only (sweep mask) and a reusable scratch canvas for the glint. */
   private mask: HTMLCanvasElement | null = null;
   private scratch: HTMLCanvasElement | null = null;
   private prevRot = 0;
   private prevVel = 0;
+  private lastT = -Infinity;
   private glintAt = -Infinity;
 
-  layout(w: number, h: number): void {
-    this.vw = Math.round(Math.min(w * 0.5, 720));
-    this.size = Math.round(Math.max(30, Math.min(56, this.vw * 0.074)));
-    this.eyebrow = Math.round(Math.max(11, Math.min(15, (14 * h) / 1080)));
-    const oh = this.size * 2.2;
-    this.vh = Math.ceil(oh + THICK + 6);
+  layout(w: number, h: number, nowMs = performance.now()): void {
+    this.vw = Math.min(w * 0.5, 720);
     this.cx = w * 0.5;
     const titleMid = Math.max(108, Math.min(168, h * 0.165));
-    this.cy = titleMid - this.size * 0.15;
-    this.titleY = 3 + oh * 0.8;
+    // bake at an 8 px-quantized width; a resize drag keeps blitting the old sprite until it settles
+    const qw = quantizeWidth(this.vw);
+    const eyebrow = Math.round(Math.max(11, Math.min(15, (14 * h) / 1080)));
     const dpr = deviceRatio();
-    const key = `${this.vw}x${this.vh}@${dpr}#${fontsEpoch()}`;
-    if (key === this.key) return;
-    this.key = key;
-    this.bake(dpr, oh);
+    const want = `${qw}|${eyebrow}|${dpr}|${fontsEpoch()}`;
+    const key = this.sprite ? this.settle.pick('title', want, nowMs, want === this.key) : want;
+    if (key !== this.key) {
+      this.key = key;
+      this.settle.pick('title', key, nowMs, true);
+      this.bake(qw, eyebrow, dpr);
+    }
+    this.cy = titleMid - (this.size * 0.15 * this.vw) / Math.max(1, this.bw);
   }
 
-  private bake(dpr: number, oh: number): void {
-    const vw = this.vw;
+  private bake(qw: number, eyebrow: number, dpr: number): void {
+    const vw = qw;
+    this.bw = vw;
+    this.size = Math.round(Math.max(30, Math.min(56, vw * 0.074)));
+    this.eyebrow = eyebrow;
+    const oh = this.size * 2.2;
+    const vh = Math.ceil(oh + THICK + 6);
+    this.bh = vh;
+    this.titleY = 3 + oh * 0.8;
     this.sprite = renderRockSprite(
-      { vw, vh: this.vh, thickness: THICK, outline: { cx: vw / 2, cy: 3 + oh / 2, w: (vw - 6) / 1.035, h: oh / 1.035, seed: 41, jag: 0.035, points: 44 } },
+      { vw, vh, thickness: THICK, outline: { cx: vw / 2, cy: 3 + oh / 2, w: (vw - 6) / 1.035, h: oh / 1.035, seed: 41, jag: 0.035, points: 44 } },
       dpr,
     );
     const g = this.sprite.canvas.getContext('2d');
@@ -70,10 +88,12 @@ export class TitleSlab {
       drawEngraved(g, TITLE, vw / 2, this.titleY, { font: FONT_SERIF, size: this.size, tracking: this.size * 0.14, lit: true });
     }
     const { width, height } = this.sprite.canvas;
-    this.mask = makeCanvas(width, height);
-    this.scratch = makeCanvas(width, height);
+    this.mask = sized(this.mask, width, height);
+    this.scratch = sized(this.scratch, width, height);
     const m = this.mask.getContext('2d');
     if (m) {
+      m.setTransform(1, 0, 0, 1, 0, 0);
+      m.clearRect(0, 0, width, height);
       m.setTransform(dpr, 0, 0, dpr, 0, 0);
       m.font = `600 ${this.size}px ${FONT_SERIF}`;
       m.textAlign = 'center';
@@ -87,18 +107,25 @@ export class TitleSlab {
     const s = this.sprite;
     if (!s) return;
     const p = this.body.pose(t, parX, parY, motion);
-    if (dt > 0) {
+    if (t - this.lastT > RESUME_GAP_SEC) {
+      // (re-)entering the menu: start the tilt history fresh, no glint on a stale velocity
+      this.prevRot = p.rotDeg;
+      this.prevVel = 0;
+    } else if (dt > 0) {
       const vel = (p.rotDeg - this.prevRot) / dt;
       if (motion > 0 && glintDue(this.prevRot, p.rotDeg, this.prevVel, vel) && t - this.glintAt >= GLINT_MIN_GAP_SEC) this.glintAt = t;
       this.prevVel = vel;
       this.prevRot = p.rotDeg;
     }
+    this.lastT = t;
 
     ctx.save();
     ctx.translate(this.cx + p.x, this.cy + p.y);
     ctx.rotate((p.rotDeg * Math.PI) / 180);
-    const x0 = -this.vw / 2, y0 = -this.vh / 2;
-    ctx.drawImage(s.canvas, x0, y0, this.vw, this.vh);
+    // the sprite was baked at a quantized width: blit it scaled to the exact slab width
+    const dh = (this.bh * this.vw) / Math.max(1, this.bw);
+    const x0 = -this.vw / 2, y0 = -dh / 2;
+    ctx.drawImage(s.canvas, x0, y0, this.vw, dh);
 
     const k = (t - this.glintAt) / GLINT_SEC;
     if (motion > 0 && k >= 0 && k < 1 && this.mask && this.scratch) {
@@ -122,7 +149,7 @@ export class TitleSlab {
         g.drawImage(this.mask, 0, 0);
         g.globalCompositeOperation = 'source-over';
         ctx.globalCompositeOperation = 'lighter';
-        ctx.drawImage(this.scratch, x0, y0, this.vw, this.vh);
+        ctx.drawImage(this.scratch, x0, y0, this.vw, dh);
       }
     }
     ctx.restore();

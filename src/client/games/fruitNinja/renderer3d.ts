@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { motionScale } from '../../world/floatBody.js';
 import type { RenderScene } from './renderer.js';
 import { FRUIT_SPECS, menuCardFootprint, menuCardRect, type FruitKind } from './types.js';
 
@@ -41,6 +42,8 @@ export class Fruit3DRenderer {
   private width = 1280;
   private height = 720;
   private disposed = false;
+  /** prefers-reduced-motion, read once (same as the 2D renderer): card rise vs fade. */
+  private readonly motion = motionScale();
   private exposure = EXPOSURE;
   private exposureLastMs = -1;
 
@@ -423,7 +426,7 @@ export class Fruit3DRenderer {
       const zo = frozenZ * 0.35;
       const ko = (camZ - zo) / camZ;
       for (const e of sceneData.entities) {
-        const r = menuCardRect(e, sceneData.nowMs, this.width);
+        const r = menuCardRect(e, sceneData.nowMs, this.width, this.motion);
         if (!r) continue;
         const c = menuCardFootprint(r); // includes the drawing-only float + hover zoom
         let occ = this.occluders[used];

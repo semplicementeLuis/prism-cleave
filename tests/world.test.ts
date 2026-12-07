@@ -210,3 +210,34 @@ test('glintDue fires once at the leftmost tilt only', async () => {
   assert.equal(glintDue(-0.3, -0.29, 0.05, 0.1), false);
   assert.equal(glintDue(0.3, 0.31, 0.1, -0.05), false);
 });
+
+test('sprite bake widths are quantized to 8 px', async () => {
+  const { quantizeWidth } = await import('../src/client/world/spriteCache.js');
+  assert.equal(quantizeWidth(272), 272);
+  assert.equal(quantizeWidth(268.4), 272);
+  assert.equal(quantizeWidth(267.9), 264);
+  assert.equal(quantizeWidth(3), 8);
+  const ws = new Set(Array.from({ length: 90 }, (_, i) => quantizeWidth(184 + i)));
+  assert.ok(ws.size <= 13);
+});
+test('LruCache refreshes on hit and evicts the least recently used', async () => {
+  const { LruCache } = await import('../src/client/world/spriteCache.js');
+  const c = new LruCache<string, number>(2);
+  c.set('a', 1); c.set('b', 2);
+  assert.equal(c.get('a'), 1); // a is now the most recent
+  c.set('c', 3);
+  assert.equal(c.has('b'), false);
+  assert.equal(c.get('a'), 1);
+  assert.equal(c.get('c'), 3);
+  assert.equal(c.size, 2);
+});
+test('SettledKeys holds the old key until a new one is stable for 150 ms', async () => {
+  const { SettledKeys } = await import('../src/client/world/spriteCache.js');
+  const s = new SettledKeys(150);
+  assert.equal(s.pick('card', 'w272', 0, false), 'w272');
+  assert.equal(s.pick('card', 'w264', 10, false), 'w272');
+  assert.equal(s.pick('card', 'w256', 50, false), 'w272'); // still dragging: timer restarts
+  assert.equal(s.pick('card', 'w256', 150, false), 'w272');
+  assert.equal(s.pick('card', 'w256', 200, false), 'w256');
+  assert.equal(s.pick('card', 'w272', 210, true), 'w272'); // already baked: no wait
+});

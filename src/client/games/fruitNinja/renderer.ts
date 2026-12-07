@@ -467,7 +467,7 @@ export class FruitNinjaRenderer {
     ctx.beginPath();
     ctx.rect(-60, -60, scene.width + 120, scene.height + 120);
     for (const e of scene.entities) {
-      const r = menuCardRect(e, scene.nowMs, scene.width);
+      const r = menuCardRect(e, scene.nowMs, scene.width, this.motion);
       if (!r) continue;
       const c = menuCardFootprint(r);
       ctx.rect(c.x, c.y, c.w, c.h);

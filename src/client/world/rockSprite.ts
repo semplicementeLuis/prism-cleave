@@ -195,14 +195,15 @@ export function measureTracked(ctx: CanvasRenderingContext2D, text: string, trac
 /**
  * Carved text, centred on x with an alphabetic baseline at y: lit lower-right lip, dark cavity,
  * and (when `lit`) a crystal-light fill. Units are those of the current transform.
- * `glow` (0..1) brightens the halo; `litAlpha` scales only the light fill.
+ * `glow` (0..1) brightens the halo; `litAlpha` scales only the light fill. `floor` recolours the cut's
+ * floor (default near-black) and `lipAlpha` sets the lit lower-right lip (default 0.5).
  */
 export function drawEngraved(
   ctx: CanvasRenderingContext2D,
   text: string,
   x: number,
   y: number,
-  o: { font: string; size: number; tracking: number; lit: boolean; glow?: number; litAlpha?: number },
+  o: { font: string; size: number; tracking: number; lit: boolean; glow?: number; litAlpha?: number; floor?: string; lipAlpha?: number },
 ): void {
   ctx.save();
   ctx.font = `600 ${o.size}px ${o.font}`;
@@ -212,9 +213,9 @@ export function drawEngraved(
   ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
   fillTracked(ctx, text, x - 0.5, y - 0.6, o.tracking);
   // lower-right lip catching the key light
-  ctx.fillStyle = 'rgba(224, 232, 255, 0.5)';
+  ctx.fillStyle = `rgba(224, 232, 255, ${o.lipAlpha ?? 0.5})`;
   fillTracked(ctx, text, x + 0.7, y + 0.9, o.tracking);
-  ctx.fillStyle = '#08070b';
+  ctx.fillStyle = o.floor ?? '#08070b';
   fillTracked(ctx, text, x, y, o.tracking);
   if (o.lit) {
     const m = ctx.getTransform();

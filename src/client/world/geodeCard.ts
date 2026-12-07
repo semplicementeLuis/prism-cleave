@@ -3,12 +3,15 @@ import { hexToRgb, rgba } from '../ui/gemMath.js';
 import { FloatBody, HUD_FLOATS, type FloatParams } from './floatBody.js';
 import { KEY_LIGHT } from './palette.js';
 import { mulberry32 } from './random.js';
-import { crystalPoint, deviceRatio, drawEngraved, fontsEpoch, FONT_SERIF, FONT_UI, measureTracked, renderRockSprite } from './rockSprite.js';
+import { deviceRatio, drawEngraved, fontsEpoch, FONT_SERIF, FONT_UI, measureTracked, renderRockSprite } from './rockSprite.js';
+import { LruCache, quantizeWidth, SettledKeys } from './spriteCache.js';
 
 /*
- * Half-geode mode cards: basalt outside, a druse-lined cavity holding the 3D fruit, the labels
- * engraved on the lower lip. Body + lining + labels are baked once; a frame only blits them and
- * paints the cavity glow. Float, parallax and hover zoom are drawing-only (hitboxes untouched).
+ * Half-geode mode cards: basalt outside, a druse-lined hollow holding the 3D fruit, the labels
+ * engraved on the lower lip. Body + lining + labels are baked once (width quantized to 8 px,
+ * re-bakes debounced while a resize settles, LRU-cached); a frame only blits them, scaled to the
+ * exact size, and paints the cavity glow clipped to the hollow. Float, parallax and hover zoom
+ * are drawing-only (hitboxes untouched).
  */
 
 const ICE = '#8fe3ff';
@@ -18,6 +21,8 @@ const GLOW_HOVER = 0.7;
 const COMPACT_W = 3.6;
 /** Pointer parallax of the cards, damped so the cavity stays around its (non-parallaxed) fruit. */
 const CARD_PARALLAX = 0.4;
+/** Information text floor (spec §2: ≥ 14 px at 1080p), kept on every card width. */
+const MIN_INFO_PX = 14.5;
 
 const SPLIT_SEC = 0.6;
 const SPLIT_DRIFT_PX = 60;
@@ -58,29 +63,82 @@ function canvasOf(wCss: number, hCss: number, dpr: number): [HTMLCanvasElement, 
   return [c, g];
 }
 
-function cavityOutline(g: Geo, seed: number): Array<[number, number]> {
-  const rng = mulberry32(seed);
-  const n = 40;
-  const out: Array<[number, number]> = [];
+type Pt = [number, number];
+
+/**
+ * Irregular hollow outline in units of the card width, centred on the cavity centre (0, 0):
+ * a 0.34 × 0.30 ellipse broken by a few low-frequency lobes, so it never reads as a circle.
+ * Depends on the colour only, so a card keeps its shape across bake widths.
+ */
+const cavityCache = new Map<string, Pt[]>();
+function cavityUnit(color: string): Pt[] {
+  const hit = cavityCache.get(color);
+  if (hit) return hit;
+  const rng = mulberry32(hashStr(color) + 1);
+  const ph = [rng(), rng(), rng()].map((v) => v * Math.PI * 2);
+  const n = 48;
+  const out: Pt[] = [];
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2;
-    const j = 1 + (rng() - 0.5) * 0.12;
-    out.push([g.cx + Math.cos(a) * g.rx * j, g.cy + Math.sin(a) * g.ry * j]);
+    const j = 1 + 0.08 * Math.sin(2 * a + ph[0]) + 0.055 * Math.sin(3 * a + ph[1]) + 0.035 * Math.sin(5 * a + ph[2]) + (rng() - 0.5) * 0.04;
+    out.push([Math.cos(a) * 0.34 * j, Math.sin(a) * 0.3 * j]);
   }
+  cavityCache.set(color, out);
   return out;
 }
 
-function trace(ctx: CanvasRenderingContext2D, pts: Array<[number, number]>): void {
+function trace(ctx: CanvasRenderingContext2D, pts: Pt[], k = 1, ox = 0, oy = 0): void {
   ctx.beginPath();
-  pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  for (let i = 0; i < pts.length; i++) {
+    const x = ox + pts[i][0] * k, y = oy + pts[i][1] * k;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
   ctx.closePath();
 }
 
-/** Bake the half-geode body: basalt rock, dark cavity, druse lining, cut rim. */
+/**
+ * One druse crystal growing inward from (x, y) along angle `a` (pointing at the hollow's centre):
+ * dark stone-coloured faces, only the tip catching light (`tip` colour at `tipA`).
+ */
+function crystal(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, len: number, a: number, base: string, tip: string, tipA: number): void {
+  const ux = Math.cos(a), uy = Math.sin(a); // inward
+  const vx = -uy, vy = ux; // across
+  const tx = x + ux * len, ty = y + uy * len;
+  const sx = x + ux * len * 0.7, sy = y + uy * len * 0.7; // shoulder
+  const hw = w / 2;
+  ctx.beginPath();
+  ctx.moveTo(x - vx * hw, y - vy * hw);
+  ctx.lineTo(sx - vx * hw, sy - vy * hw);
+  ctx.lineTo(tx, ty);
+  ctx.lineTo(x, y);
+  ctx.closePath();
+  ctx.fillStyle = mixHex(base, '#ffffff', 0.07);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(tx, ty);
+  ctx.lineTo(sx + vx * hw, sy + vy * hw);
+  ctx.lineTo(x + vx * hw, y + vy * hw);
+  ctx.closePath();
+  ctx.fillStyle = mixHex(base, '#000000', 0.4);
+  ctx.fill();
+  if (tipA > 0.01) {
+    ctx.beginPath();
+    ctx.moveTo(sx - vx * hw * 0.9, sy - vy * hw * 0.9);
+    ctx.lineTo(tx, ty);
+    ctx.lineTo(sx + vx * hw * 0.2, sy + vy * hw * 0.2);
+    ctx.closePath();
+    ctx.fillStyle = rgba(tip, tipA);
+    ctx.fill();
+  }
+}
+
+/** Bake the half-geode body: basalt rock, the hollow with depth, a sparse mode-tinted druse, the cut rim. */
 function bakeBody(w: number, color: string, dpr: number): HTMLCanvasElement {
   const h = w * 1.3;
   const g = geometry(w, h);
-  const seed = hashStr(color) ^ Math.round(w);
+  const seed = hashStr(color);
   const sprite = renderRockSprite(
     {
       vw: w,
@@ -93,57 +151,70 @@ function bakeBody(w: number, color: string, dpr: number): HTMLCanvasElement {
   const ctx = sprite.canvas.getContext('2d');
   if (!ctx) return sprite.canvas;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const cav = cavityOutline(g, seed + 1);
+  const unit = cavityUnit(color);
+  const cav: Pt[] = unit.map(([x, y]) => [g.cx + x * w, g.cy + y * w]);
+  const R = g.rx * 1.15;
 
   ctx.save();
   trace(ctx, cav);
   ctx.clip();
-  // hollow: the far (lower-right) wall faces the star, the overhung upper-left wall is in shadow
-  const floor = ctx.createRadialGradient(g.cx + g.rx * 0.2, g.cy + g.ry * 0.3, 0, g.cx, g.cy, g.rx * 1.2);
-  floor.addColorStop(0, mixHex('#2a2140', color, 0.18));
-  floor.addColorStop(0.7, '#130e20');
-  floor.addColorStop(1, '#07050c');
-  ctx.fillStyle = floor;
-  ctx.fillRect(g.cx - g.rx * 1.2, g.cy - g.ry * 1.2, g.rx * 2.4, g.ry * 2.4);
+  // the back of the hollow holds a dim mode-coloured light; it darkens towards the inside rim
+  const back = ctx.createRadialGradient(g.cx, g.cy + g.ry * 0.15, 0, g.cx, g.cy, R);
+  back.addColorStop(0, mixHex('#1d1726', color, 0.28));
+  back.addColorStop(0.55, '#100c17');
+  back.addColorStop(1, '#030205');
+  ctx.fillStyle = back;
+  ctx.fillRect(g.cx - R, g.cy - R, R * 2, R * 2);
+  ctx.lineJoin = 'round';
+  trace(ctx, cav);
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+  ctx.lineWidth = w * 0.16;
+  ctx.stroke();
 
-  // druse: three ranks of inward crystal points, quartz at the rim, amethyst tinted by the mode deeper in
+  // druse: sparse clusters with bare-stone gaps, dark stone-coloured crystals, lit tips only
   const rng = mulberry32(seed + 2);
-  const s = (w / 200) * 0.85;
-  const deep = mixHex('#9a7bff', color, 0.35);
-  for (let m = 2; m >= 0; m--) {
-    ctx.globalAlpha = 0.9 - m * 0.2;
-    for (const [px, py] of cav) {
-      const a = Math.atan2((py - g.cy) / g.ry, (px - g.cx) / g.rx);
-      crystalPoint(
-        ctx,
-        px - Math.cos(a) * m * 4 * s,
-        py - Math.sin(a) * m * 4 * s,
-        (4 + rng() * 4) * s,
-        (10 + rng() * 16 - m * 3) * s,
-        a - Math.PI / 2 + (rng() - 0.5) * 0.5,
-        m === 0 ? '#d9cfff' : deep,
-      );
+  const ph = rng() * Math.PI * 2, ph2 = rng() * Math.PI * 2;
+  const s = w / 200;
+  const base = mixHex('#2a2533', color, 0.2);
+  const tipGlow = mixHex(color, '#ffffff', 0.25);
+  for (let i = 0; i < cav.length; i++) {
+    const [px, py] = cav[i];
+    const ang = Math.atan2(py - g.cy, px - g.cx); // outward
+    const dens = 0.45 + 0.35 * Math.sin(3 * ang + ph) + 0.2 * Math.sin(7 * ang + ph2);
+    if (rng() > dens) continue; // a gap: bare stone shows
+    const count = dens > 0.75 ? 2 : 1;
+    for (let m = 0; m < count; m++) {
+      const jitter = (rng() - 0.5) * 0.7;
+      const inward = ang + Math.PI + jitter;
+      const len = (5 + rng() * 12 + (dens > 0.75 ? 4 : 0)) * s;
+      const cw = (2.5 + rng() * 4) * s;
+      const off = (rng() - 0.5) * 6 * s;
+      const bx = px + Math.cos(ang + Math.PI / 2) * off - Math.cos(ang) * m * 2 * s;
+      const by = py + Math.sin(ang + Math.PI / 2) * off - Math.sin(ang) * m * 2 * s;
+      // the key star reaches the top-left inner edge; elsewhere the tips only catch the cavity glow
+      const key = Math.max(0, -(Math.cos(ang) + Math.sin(ang)) * 0.7071);
+      const lit = key > 0.35;
+      crystal(ctx, bx, by, cw, len, inward, base, lit ? KEY_LIGHT : tipGlow, lit ? 0.18 + 0.4 * key : 0.22);
     }
   }
-  ctx.globalAlpha = 1;
+  // soft overhang shadow on the upper-left wall
   const shade = ctx.createLinearGradient(g.cx - g.rx, g.cy - g.ry, g.cx + g.rx * 0.6, g.cy + g.ry);
-  shade.addColorStop(0, 'rgba(0, 0, 0, 0.6)');
-  shade.addColorStop(0.55, 'rgba(0, 0, 0, 0.12)');
-  shade.addColorStop(1, rgba(KEY_LIGHT, 0.08));
+  shade.addColorStop(0, 'rgba(0, 0, 0, 0.35)');
+  shade.addColorStop(0.6, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = shade;
-  ctx.fillRect(g.cx - g.rx * 1.2, g.cy - g.ry * 1.2, g.rx * 2.4, g.ry * 2.4);
+  ctx.fillRect(g.cx - R, g.cy - R, R * 2, R * 2);
   ctx.restore();
 
   // the cut: dark broken rim, lower-right lip catching the key light
   trace(ctx, cav);
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)';
+  ctx.lineWidth = 1.6;
   ctx.lineJoin = 'round';
   ctx.stroke();
   const lip = ctx.createLinearGradient(g.cx - g.rx, g.cy - g.ry, g.cx + g.rx, g.cy + g.ry);
   lip.addColorStop(0, rgba(KEY_LIGHT, 0));
   lip.addColorStop(0.55, rgba(KEY_LIGHT, 0.04));
-  lip.addColorStop(1, rgba(KEY_LIGHT, 0.32));
+  lip.addColorStop(1, rgba(KEY_LIGHT, 0.3));
   ctx.save();
   ctx.translate(0.8, 1);
   trace(ctx, cav);
@@ -154,6 +225,13 @@ function bakeBody(w: number, color: string, dpr: number): HTMLCanvasElement {
   return sprite.canvas;
 }
 
+/** Engraved text sized to fit `maxW`, never below `minPx`. */
+function fitSize(ctx: CanvasRenderingContext2D, text: string, font: string, size: number, trackK: number, maxW: number, minPx: number): number {
+  ctx.font = `600 ${size}px ${font}`;
+  const tw = measureTracked(ctx, text, size * trackK);
+  return Math.max(minPx, tw > maxW ? size * (maxW / tw) : size);
+}
+
 /** Bake the lower-lip labels (crop of the card from `lipTop` down). */
 function bakeLabels(e: FruitEntity, w: number, dpr: number): HTMLCanvasElement {
   const g = geometry(w, w * 1.3);
@@ -162,55 +240,67 @@ function bakeLabels(e: FruitEntity, w: number, dpr: number): HTMLCanvasElement {
   if (!ctx) return c;
   ctx.translate(0, -g.lipTop);
   const k = Math.max(0.7, Math.min(1, w / 272));
-  const maxW = w - 28;
+  const maxW = w - 24;
   const compact = !e.menuCardWidth;
+  const color = e.menuRingColor ?? ICE;
   if (e.menuTitle) {
-    let size = Math.max(14, (compact ? 15 : 22) * k);
-    ctx.font = `600 ${size}px ${FONT_SERIF}`;
-    const tw = measureTracked(ctx, e.menuTitle, size * 0.16);
-    if (tw > maxW) size *= maxW / tw;
-    drawEngraved(ctx, e.menuTitle, g.cx, g.lipTop + L * (compact ? 0.55 : 0.36), { font: FONT_SERIF, size, tracking: size * 0.16, lit: true });
+    const size = fitSize(ctx, e.menuTitle, FONT_SERIF, Math.max(16, (compact ? 15 : 22) * k), 0.16, maxW, MIN_INFO_PX);
+    drawEngraved(ctx, e.menuTitle, g.cx, g.lipTop + L * (compact ? 0.55 : 0.33), { font: FONT_SERIF, size, tracking: size * 0.16, lit: true });
   }
   if (e.menuSubtitle && !compact) {
-    let size = 15 * k;
-    ctx.font = `600 ${size}px ${FONT_UI}`;
-    const tw = measureTracked(ctx, e.menuSubtitle, 0.3);
-    if (tw > maxW) size *= maxW / tw;
-    drawEngraved(ctx, e.menuSubtitle, g.cx, g.lipTop + L * 0.62, { font: FONT_UI, size, tracking: 0.3, lit: false });
+    // engraved, but the floor holds pale crystal light so it reads from the sofa
+    const size = fitSize(ctx, e.menuSubtitle, FONT_UI, 15, 0.02, maxW, MIN_INFO_PX);
+    drawEngraved(ctx, e.menuSubtitle, g.cx, g.lipTop + L * 0.61, {
+      font: FONT_UI, size, tracking: size * 0.02, lit: false, floor: 'rgba(228, 216, 255, 0.72)', lipAlpha: 0.7,
+    });
   }
   if (e.menuBadge && !compact) {
-    let size = 14 * k;
-    ctx.font = `600 ${size}px ${FONT_UI}`;
-    const tw = measureTracked(ctx, e.menuBadge, size * 0.17);
-    if (tw > maxW) size *= maxW / tw;
-    drawEngraved(ctx, e.menuBadge, g.cx, g.lipTop + L * 0.88, { font: FONT_UI, size, tracking: size * 0.17, lit: false });
+    // a small inlay of mode-coloured light
+    const size = fitSize(ctx, e.menuBadge, FONT_UI, MIN_INFO_PX, 0.16, maxW, MIN_INFO_PX);
+    drawEngraved(ctx, e.menuBadge, g.cx, g.lipTop + L * 0.89, {
+      font: FONT_UI, size, tracking: size * 0.16, lit: false, floor: rgba(color, 0.78), lipAlpha: 0.3,
+    });
   }
   return c;
 }
 
-const MAX_CACHED = 24;
-function remember<K, V>(m: Map<K, V>, k: K, v: V): V {
-  if (m.size >= MAX_CACHED) m.delete(m.keys().next().value as K);
-  m.set(k, v);
-  return v;
-}
+interface Baked { canvas: HTMLCanvasElement; w: number }
 
-/** Baked half-geode bodies (per width + colour + dpr) and lip labels (per text + width + dpr). */
+/**
+ * Baked half-geode bodies (per quantized width + colour + dpr) and lip labels (per text + width +
+ * dpr + font epoch). While a resize drag is still changing the width, the previous sprite keeps
+ * being served (and blitted at the exact size) until the new width has held for 150 ms.
+ */
 export class GeodeCardSprites {
-  private bodies = new Map<string, HTMLCanvasElement>();
-  private labelCache = new Map<string, HTMLCanvasElement>();
+  private bodies = new LruCache<string, Baked>(24);
+  private labelCache = new LruCache<string, Baked>(24);
+  private settle = new SettledKeys();
   private floats = new Map<number, FloatBody>();
 
-  get(widthPx: number, color: string, dpr: number): HTMLCanvasElement {
-    const w = Math.round(widthPx);
-    const key = `${w}|${color}|${dpr}`;
-    return this.bodies.get(key) ?? remember(this.bodies, key, bakeBody(w, color, dpr));
+  /** Body sprite for this card width (CSS px); `.w` is the width it was baked at. */
+  body(widthPx: number, color: string, dpr: number, nowMs = performance.now()): Baked {
+    const make = (key: string): Baked => {
+      const [qw] = key.split('|');
+      const w = Number(qw);
+      return this.bodies.set(key, { canvas: bakeBody(w, color, dpr), w });
+    };
+    const want = `${quantizeWidth(widthPx)}|${color}|${dpr}`;
+    const key = this.settle.pick(`b|${color}`, want, nowMs, this.bodies.has(want));
+    return this.bodies.get(key) ?? make(key);
   }
 
-  labels(e: FruitEntity, widthPx: number, dpr: number): HTMLCanvasElement {
-    const w = Math.round(widthPx);
-    const key = `${e.menuTitle}|${e.menuCardWidth ? `${e.menuSubtitle}|${e.menuBadge}` : '·'}|${w}|${dpr}|${fontsEpoch()}`;
-    return this.labelCache.get(key) ?? remember(this.labelCache, key, bakeLabels(e, w, dpr));
+  get(widthPx: number, color: string, dpr: number): HTMLCanvasElement {
+    return this.body(widthPx, color, dpr).canvas;
+  }
+
+  labels(e: FruitEntity, widthPx: number, dpr: number, nowMs = performance.now()): Baked {
+    const text = `${e.menuTitle}|${e.menuCardWidth ? `${e.menuSubtitle}|${e.menuBadge}` : '·'}|${e.menuRingColor ?? ''}`;
+    const want = `${quantizeWidth(widthPx)}|${dpr}|${fontsEpoch()}|${text}`;
+    const key = this.settle.pick(`l|${text}`, want, nowMs, this.labelCache.has(want));
+    const hit = this.labelCache.get(key);
+    if (hit) return hit;
+    const w = Number(key.split('|')[0]);
+    return this.labelCache.set(key, { canvas: bakeLabels(e, w, dpr), w });
   }
 
   /** Per-card float: HUD_FLOATS.card with phase + id·1.7. */
@@ -219,7 +309,7 @@ export class GeodeCardSprites {
     if (!b) {
       const p: FloatParams = { ...HUD_FLOATS.card, phase: HUD_FLOATS.card.phase + id * 1.7 };
       b = new FloatBody(p);
-      if (this.floats.size >= 64) this.floats.clear();
+      if (this.floats.size >= 64) this.floats.clear(); // stateless bodies (never kicked): a reset is invisible
       this.floats.set(id, b);
     }
     return b;
@@ -227,12 +317,12 @@ export class GeodeCardSprites {
 }
 
 /** Where a card (or the lab's compact geode) is drawn, before float and hover. */
-export function geodeCardRect(e: FruitEntity, nowMs: number, viewportW: number): MenuCardRect | null {
-  const r = menuCardRect(e, nowMs, viewportW);
+export function geodeCardRect(e: FruitEntity, nowMs: number, viewportW: number, motion = 1): MenuCardRect | null {
+  const r = menuCardRect(e, nowMs, viewportW, motion);
   if (r || !e.menuAction || e.menuCardWidth) return r;
   const w = e.radius * COMPACT_W;
   const h = w * 1.3;
-  const k = Math.max(0, Math.min(1, (nowMs - e.spawnedAtMs) / 300));
+  const k = Math.max(0, Math.min(1, (nowMs - e.spawnedAtMs) / (motion > 0 ? 300 : 180)));
   if (k <= 0.001) return null;
   const ax = e.anchorX ?? e.x, ay = e.anchorY ?? e.y;
   return { x: ax - w / 2, y: ay - h * CARD_FRUIT_FRAC, w, h, appear: k };
@@ -242,19 +332,25 @@ export function geodeCardRect(e: FruitEntity, nowMs: number, viewportW: number):
 function paintCard(ctx: CanvasRenderingContext2D, sprites: GeodeCardSprites, e: FruitEntity, w: number, h: number, hover: number, dpr: number): void {
   const g = geometry(w, h);
   const color = e.menuRingColor ?? ICE;
-  ctx.drawImage(sprites.get(w, color, dpr), -g.cx, -g.cy, w, h);
-  ctx.drawImage(sprites.labels(e, w, dpr), -g.cx, g.lipTop - g.cy, w, h - g.lipTop);
-  // the cavity glows in the mode colour; it brightens under the pointer
+  ctx.drawImage(sprites.body(w, color, dpr).canvas, -g.cx, -g.cy, w, h);
+  const lab = sprites.labels(e, w, dpr);
+  const lg = geometry(lab.w, lab.w * 1.3);
+  const f = w / lab.w;
+  ctx.drawImage(lab.canvas, -w / 2, (lg.lipTop - lg.cy) * f, w, (lg.h - lg.lipTop) * f);
+  // the hollow glows in the mode colour from the back; it brightens under the pointer
   const a = GLOW_IDLE + (GLOW_HOVER - GLOW_IDLE) * hover;
-  const glow = ctx.createRadialGradient(0, g.ry * 0.12, 0, 0, g.ry * 0.12, g.rx * 1.05);
+  ctx.save();
+  trace(ctx, cavityUnit(color), w);
+  ctx.clip();
+  const gy = g.ry * 0.15;
+  const glow = ctx.createRadialGradient(0, gy, 0, 0, gy, g.rx * 0.95);
   glow.addColorStop(0, rgba(color, a));
-  glow.addColorStop(0.55, rgba(color, a * 0.4));
+  glow.addColorStop(0.5, rgba(color, a * 0.35));
   glow.addColorStop(1, rgba(color, 0));
-  const op = ctx.globalCompositeOperation;
   ctx.globalCompositeOperation = 'screen';
   ctx.fillStyle = glow;
-  ctx.fillRect(-g.rx * 1.05, g.ry * 0.12 - g.rx * 1.05, g.rx * 2.1, g.rx * 2.1);
-  ctx.globalCompositeOperation = op;
+  ctx.fillRect(-g.rx * 1.2, -g.ry * 1.3, g.rx * 2.4, g.ry * 2.6);
+  ctx.restore();
 }
 
 /** Draw one half-geode card on the background canvas (under the 3D fruit). */
@@ -265,7 +361,7 @@ export function drawGeodeCard(
   sprites: GeodeCardSprites,
   view: CardView = { parX: 0, parY: 0, motion: 1, viewportW: 1280 },
 ): void {
-  const r = geodeCardRect(entity, nowMs, view.viewportW);
+  const r = geodeCardRect(entity, nowMs, view.viewportW, view.motion);
   if (!r) return;
   const hover = entity.hoverAmount ?? 0;
   const p = sprites.float(entity.id).pose(nowMs * 0.001, view.parX * CARD_PARALLAX, view.parY * CARD_PARALLAX, view.motion);

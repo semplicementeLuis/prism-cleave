@@ -104,6 +104,8 @@ export const CARD_FRUIT_FRAC = 0.36;
 export const CARD_HOVER_SCALE = 0.03;
 /** Drawing-only margin covering a card's float (≤ 3 px, ±0.6°) and its damped pointer parallax. */
 export const CARD_DRAW_PAD = 6;
+/** Card appear fade under prefers-reduced-motion (no rise). */
+export const REDUCED_CARD_FADE_MS = 180;
 
 export interface MenuCardRect { x: number; y: number; w: number; h: number; appear: number }
 
@@ -112,11 +114,16 @@ export interface MenuCardRect { x: number; y: number; w: number; h: number; appe
  * Shared by the 2D card painter and the 3D/overlay layers that must stay behind the cards.
  * Null for entities that are not cards or have not appeared yet.
  */
-export function menuCardRect(entity: FruitEntity, nowMs: number, viewportW: number): MenuCardRect | null {
+export function menuCardRect(entity: FruitEntity, nowMs: number, viewportW: number, motion = 1): MenuCardRect | null {
   if (!entity.menuAction || !entity.menuCardWidth) return null;
   const ax = entity.anchorX ?? entity.x;
   const ay = entity.anchorY ?? entity.y;
   const { cardW: w, cardH: h, fruitOffset } = menuCardMetrics(entity.menuCardWidth, entity.radius);
+  if (motion <= 0) {
+    // reduced motion: no stagger, no rise, a plain fade of REDUCED_CARD_FADE_MS
+    const a = Math.max(0, Math.min(1, (nowMs - entity.spawnedAtMs) / REDUCED_CARD_FADE_MS));
+    return a <= 0.001 ? null : { x: ax - w * 0.5, y: ay - fruitOffset, w, h, appear: a };
+  }
   const delay = (ax / Math.max(1, viewportW)) * 160;
   const k = Math.max(0, Math.min(1, (nowMs - entity.spawnedAtMs - delay) / 560));
   const appear = 1 - Math.pow(1 - k, 3);
