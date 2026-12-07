@@ -225,3 +225,9 @@ export interface GameHudSnapshot {
   labHits: number;
   pacingPhase?: PacingPhase;
 }
+
+export type WorldEvent =
+  | { type: 'slice'; x: number; y: number; color: string; points: number }
+  | { type: 'lifeLost'; lives: number }
+  | { type: 'bomb'; x: number; y: number }
+  | { type: 'cardSliced'; id: number; x: number; y: number; dirX: number; dirY: number };

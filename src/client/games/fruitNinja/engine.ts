@@ -25,6 +25,7 @@ import {
   type ShatterRing,
   type SlashFlash,
   type TrailPoint,
+  type WorldEvent,
 } from './types.js';
 import { WaveDirector, type LaunchPlanItem } from './waveDirector.js';
 
@@ -74,6 +75,7 @@ export class FruitNinjaEngine {
   private nextId = 1;
   private entities: FruitEntity[] = [];
   private savedPlayingEntities: FruitEntity[] = [];
+  private events: WorldEvent[] = [];
   private pendingLaunches: PendingLaunch[] = [];
   private shards: CrystalShard[] = [];
   private shatterRings: ShatterRing[] = [];
@@ -624,6 +626,7 @@ export class FruitNinjaEngine {
     const speedFactor = clamp(bladeSpeedPx / 1650, 0.35, 2.25);
 
     if (entity.kind === 'bomb') {
+      this.events.push({ type: 'bomb', x: entity.x, y: entity.y });
       this.sound.playBombExplode();
       this.callbacks.onFeedback(FEEDBACK_BOMB, 1);
       this.shakeStrength = 22;
@@ -758,6 +761,7 @@ export class FruitNinjaEngine {
     const soundIntensity = clamp(0.75 + (speedFactor - 0.35) * 0.28, 0.72, 1.18);
 
     if (entity.menuAction) {
+      this.events.push({ type: 'cardSliced', id: entity.id, x: entity.x, y: entity.y, dirX: ux, dirY: uy });
       this.sound.playSlice(0, soundIntensity);
       this.callbacks.onFeedback(FEEDBACK_SLICE, 0.9);
       this.handleMenuAction(entity.menuAction);
@@ -767,6 +771,7 @@ export class FruitNinjaEngine {
     // Gameplay scoring + combo tracking
     this.fruitsSliced++;
     this.score += spec.points;
+    this.events.push({ type: 'slice', x: entity.x, y: entity.y, color: spec.crystalPrimary, points: spec.points });
     if (nowMs <= this.comboWindowEndMs) {
       this.comboCount++;
       this.comboCenterX = (this.comboCenterX + entity.x) * 0.5;
@@ -835,6 +840,7 @@ export class FruitNinjaEngine {
     if (this.comboCount >= 3 && nowMs > this.comboWindowEndMs) {
       const bonus = this.comboCount;
       this.score += bonus;
+      this.events.push({ type: 'slice', x: this.comboCenterX, y: this.comboCenterY, color: '#e4d8ff', points: bonus });
       this.maxCombo = Math.max(this.maxCombo, this.comboCount);
       this.sound.playCombo(this.comboCount);
       this.callbacks.onFeedback(FEEDBACK_COMBO, Math.min(1, bonus / 5));
@@ -910,6 +916,7 @@ export class FruitNinjaEngine {
     showLabOverlay: boolean,
     inputSuspended = false,
   ): RenderScene {
+    this.events = [];
     const dtSec = clamp(rawDtSec, 0.001, 0.05);
     const bladeX = controller.x * this.width;
     const bladeY = controller.y * this.height;
@@ -1136,6 +1143,7 @@ export class FruitNinjaEngine {
       if (e.y > this.height + e.radius * 2.2 && e.vy > 0) {
         if (this.phase === 'playing' && this.mode === 'classic' && e.kind !== 'bomb' && e.enteredScreen) {
           this.lives = Math.max(0, this.lives - 1);
+          this.events.push({ type: 'lifeLost', lives: this.lives });
           this.sound.playMiss();
           this.callbacks.onFeedback(FEEDBACK_MISS, 0.7);
           this.screenFlashColor = '#ef4444';
@@ -1248,6 +1256,8 @@ export class FruitNinjaEngine {
       screenFlashAlpha: this.screenFlashAlpha,
       screenFlashColor: this.screenFlashColor,
       showLabOverlay,
+      events: this.events,
+      frozenEntities: this.phase === 'paused' ? this.savedPlayingEntities : [],
     };
   }
 }

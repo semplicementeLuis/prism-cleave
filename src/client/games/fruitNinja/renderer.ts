@@ -11,6 +11,7 @@ import {
   type ShatterRing,
   type SlashFlash,
   type TrailPoint,
+  type WorldEvent,
 } from './types.js';
 
 export interface RenderScene {
@@ -32,6 +33,10 @@ export interface RenderScene {
   screenFlashAlpha: number;
   screenFlashColor: string;
   showLabOverlay: boolean;
+  /** Gameplay events of this frame only. */
+  events: WorldEvent[];
+  /** In-play entities held frozen while paused (read-only). */
+  frozenEntities: FruitEntity[];
 }
 
 const FONT_SERIF = `'Cinzel', 'Trajan Pro', Georgia, serif`;

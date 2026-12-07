@@ -5,6 +5,10 @@ import { roughOutline } from '../src/client/world/rockShape.js';
 import { FloatBody, HUD_FLOATS, motionScale } from '../src/client/world/floatBody.js';
 import { newGem, gemsToEject, ejectGem, riseGem, stepGem } from '../src/client/games/fruitNinja/hud/gemFlight.js';
 import { ScoreLedger } from '../src/client/games/fruitNinja/hud/scoreLedger.js';
+import { FruitNinjaEngine } from '../src/client/games/fruitNinja/engine.js';
+import { ControllerPipeline } from '../src/client/input/controllerPipeline.js';
+import type { ControllerState } from '../src/client/input/controllerPipeline.js';
+import type { SoundEngine } from '../src/client/audio/soundEngine.js';
 import { LightMotes, motePosition } from '../src/client/games/fruitNinja/hud/lightMotes.js';
 
 test('mulberry32 is deterministic per seed and stays in [0,1)', () => {
@@ -118,4 +122,43 @@ test('LightMotes.clear returns undelivered points', () => {
   const lm = new LightMotes(); lm.spawn({ x: 0, y: 0 }, { x: 10, y: 10 }, '#fff', 5, mulberry32(1));
   lm.step(0.1);
   assert.equal(lm.clear(), 5);
+});
+
+function withEngine(fn: (engine: FruitNinjaEngine, ctrl: ControllerState) => void): void {
+  const store = new Map<string, string>();
+  const prev = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as unknown as { localStorage: Partial<Storage> }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+  };
+  try {
+    const noopSound = {
+      playSlice: () => {}, playCombo: () => {}, playBombExplode: () => {}, playMiss: () => {},
+      playCalibrate: () => {}, playGameStart: () => {}, playWhoosh: () => {},
+    } as unknown as SoundEngine;
+    const engine = new FruitNinjaEngine(noopSound, { onFeedback: () => {} });
+    engine.resize(1280, 720);
+    fn(engine, new ControllerPipeline().state);
+  } finally {
+    if (prev === undefined) delete (globalThis as { localStorage?: Storage }).localStorage;
+    else (globalThis as { localStorage?: Storage }).localStorage = prev;
+  }
+}
+
+test('engine emits lifeLost events whose sum matches lives lost, and freezes entities on pause', () => {
+  withEngine((engine, ctrl) => {
+    engine.startGame('classic');
+    let now = 1000, lost = 0, scene = engine.update(0.016, now, ctrl, false, false);
+    for (let i = 0; i < 600 && scene.hud.phase === 'playing'; i++) {
+      now += 30; scene = engine.update(0.03, now, ctrl, false, false);
+      lost += scene.events.filter((e) => e.type === 'lifeLost').length;
+    }
+    assert.equal(lost, 3);
+    engine.startGame('classic');
+    for (let i = 0; i < 60; i++) { now += 30; scene = engine.update(0.03, now, ctrl, false, false); }
+    const before = scene.entities.filter((e) => !e.menuAction).length;
+    engine.pauseGame(); scene = engine.update(0.03, now + 30, ctrl, false, false);
+    assert.equal(scene.frozenEntities.length, before);
+    assert.ok(scene.entities.every((e) => e.menuAction));
+  });
 });
