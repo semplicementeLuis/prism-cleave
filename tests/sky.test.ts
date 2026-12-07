@@ -52,3 +52,16 @@ test('rim teeth follow an arc from 1.035H at the edges to 0.98H in the middle', 
   assert.ok(mid.base < 0.985);
   assert.ok(teeth[0].base > 1.02);
 });
+
+test('menuCardRect: cards only, rising 16 px into place, shared by 2D and the pause occluders', async () => {
+  const { menuCardRect, menuCardMetrics } = await import('../src/client/games/fruitNinja/types.js');
+  const base = { id: 1, kind: 'watermelon', x: 640, y: 360, anchorX: 640, anchorY: 360, vx: 0, vy: 0, radius: 40, rotX: 0, rotY: 0, rotZ: 0, vrX: 0, vrY: 0, vrZ: 0, spawnedAtMs: 1000, enteredScreen: true } as const;
+  assert.equal(menuCardRect({ ...base } as never, 5000, 1280), null);
+  const card = { ...base, menuAction: 'resume', menuCardWidth: 220 } as never;
+  assert.equal(menuCardRect(card, 1000, 1280), null);
+  const done = menuCardRect(card, 9000, 1280)!;
+  const { cardH, fruitOffset } = menuCardMetrics(220, 40);
+  assert.deepEqual(done, { x: 530, y: 360 - fruitOffset, w: 220, h: cardH, appear: 1 });
+  const mid = menuCardRect(card, 1000 + 80 + 200, 1280)!;
+  assert.ok(mid.appear > 0 && mid.appear < 1 && mid.y > done.y && mid.y <= done.y + 16);
+});

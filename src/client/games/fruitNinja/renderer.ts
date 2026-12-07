@@ -11,6 +11,7 @@ import { ScoreLedger } from './hud/scoreLedger.js';
 import { ScoreStone } from './hud/scoreStone.js';
 import {
   menuCardMetrics,
+  menuCardRect,
   type CrystalShard,
   type FloatingText,
   type FruitEntity,
@@ -93,7 +94,6 @@ function drawDiamond(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: 
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-const easeOutCubic = (t: number) => 1 - Math.pow(1 - clamp01(t), 3);
 /* ------------------------------------------------------------------ */
 /* Gems & stone                                                        */
 /* ------------------------------------------------------------------ */
@@ -267,6 +267,8 @@ export class FruitNinjaRenderer {
 
     ctx.save();
     ctx.translate(scene.shakeX, scene.shakeY);
+    // in pause the frozen world (VFX, light texts) is a backdrop: never over the pause cards
+    if (scene.hud.phase === 'paused') this.clipOutCards(ctx, scene);
 
     for (const ring of scene.shatterRings) {
       const ratio = Math.max(0, ring.life / ring.maxLife);
@@ -403,14 +405,10 @@ export class FruitNinjaRenderer {
     const ax = entity.anchorX ?? entity.x;
     const ay = entity.anchorY ?? entity.y;
     const r = entity.radius;
-    const { cardW: w, cardH: h, fruitOffset } = menuCardMetrics(entity.menuCardWidth ?? r * 4.5, r);
-
-    const delay = (ax / Math.max(1, viewportW)) * 160;
-    const appear = easeOutCubic((nowMs - entity.spawnedAtMs - delay) / 560);
-    if (appear <= 0.001) return;
-
-    const x = ax - w * 0.5;
-    const y = ay - fruitOffset + (1 - appear) * 16;
+    const rect = menuCardRect(entity, nowMs, viewportW);
+    if (!rect) return;
+    const { x, y, w, h, appear } = rect;
+    const { fruitOffset } = menuCardMetrics(w, r);
     const cut = Math.min(18, w * 0.075);
 
     ctx.save();
@@ -849,6 +847,17 @@ export class FruitNinjaRenderer {
     ctx.restore();
   }
 
+  /** Clip the current context to everything except the carved cards (even-odd hole per card). */
+  private clipOutCards(ctx: CanvasRenderingContext2D, scene: RenderScene): void {
+    ctx.beginPath();
+    ctx.rect(-60, -60, scene.width + 120, scene.height + 120);
+    for (const e of scene.entities) {
+      const c = menuCardRect(e, scene.nowMs, scene.width);
+      if (c) ctx.rect(c.x - 2, c.y - 2, c.w + 4, c.h + 4);
+    }
+    ctx.clip('evenodd');
+  }
+
   /** Lay out, sync and step the floating HUD fragments. Runs every frame, in every phase. */
   private updateGeodeHud(scene: RenderScene): void {
     const { width, height, nowMs } = scene;
@@ -884,6 +893,11 @@ export class FruitNinjaRenderer {
     this.pausePebble.draw(ctx, t, parX, parY, m, shake);
     if (hud.phase === 'playing' || hud.phase === 'paused') {
       ctx.save();
+      if (hud.phase === 'paused') {
+        ctx.translate(scene.shakeX, scene.shakeY);
+        this.clipOutCards(ctx, scene);
+        ctx.translate(-scene.shakeX, -scene.shakeY);
+      }
       ctx.translate(shake.x, shake.y);
       this.motes.draw(ctx, this.uiScale(scene.width, scene.height));
       ctx.restore();

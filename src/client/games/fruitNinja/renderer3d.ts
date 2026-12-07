@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { RenderScene } from './renderer.js';
-import { FRUIT_SPECS, type FruitKind } from './types.js';
+import { FRUIT_SPECS, menuCardRect, type FruitKind } from './types.js';
 
 interface LoadedAssetPack {
   whole: THREE.Object3D;
@@ -14,6 +14,10 @@ const EXPOSURE = 1.04;
 const EXPOSURE_PAUSED = 0.8;
 /** Seconds for the pause dim to tween fully in or out. */
 const EXPOSURE_TWEEN = 0.2;
+/** Colour/emissive multiplier for the frozen world behind the pause cards. */
+const FROZEN_DIM = 0.55;
+
+type NodeEntry = { obj: THREE.Object3D; frozen: boolean };
 
 const ALL_KINDS: FruitKind[] = ['watermelon', 'banana', 'orange', 'pomegranate', 'bomb'];
 
@@ -41,8 +45,15 @@ export class Fruit3DRenderer {
   private exposureLastMs = -1;
 
   private assets = new Map<FruitKind, LoadedAssetPack>();
-  private wholeNodes = new Map<number, { kind: FruitKind; obj: THREE.Object3D }>();
-  private shardNodes = new Map<number, { key: string; obj: THREE.Object3D }>();
+  private wholeNodes = new Map<number, NodeEntry & { kind: FruitKind }>();
+  private shardNodes = new Map<number, NodeEntry & { key: string }>();
+  /** Pause: original material → dimmed clone, and back (swapping restores the exact originals). */
+  private dimmedOf = new Map<THREE.Material, THREE.Material>();
+  private originalOf = new Map<THREE.Material, THREE.Material>();
+  /** Depth-only planes over the pause cards, so the frozen world never draws over them. */
+  private occluders: THREE.Mesh[] = [];
+  private occluderGeo = new THREE.PlaneGeometry(1, 1);
+  private occluderMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true });
 
   private loadedCount = 0;
   private totalCount = ALL_KINDS.length;
@@ -328,28 +339,41 @@ export class Fruit3DRenderer {
     this.exposure = target > this.exposure ? Math.min(target, this.exposure + step) : Math.max(target, this.exposure - step);
     this.renderer.toneMappingExposure = this.exposure;
 
+    // Pause: the frozen world is a dimmed backdrop pushed back in depth. Its world x/y/scale are
+    // multiplied by k = (camZ - z) / camZ, so it projects to exactly the same screen px; depth-only
+    // occluders over the cards (between the backdrop and the card fruit) keep the cards in front.
+    const paused = sceneData.hud.phase === 'paused';
+    const camZ = this.camera.position.z;
+    const frozenZ = -Math.max(600, this.height * 0.8);
+    const kFrozen = (camZ - frozenZ) / camZ;
+
     // 1. Sync Whole Crystal Fruits & Menu Orbs (+ fruit held frozen while paused, drawn static)
     const activeWholeIds = new Set<number>();
-    for (const list of [sceneData.entities, sceneData.frozenEntities]) for (const e of list) {
-      activeWholeIds.add(e.id);
-      const pack = this.assets.get(e.kind);
-      if (!pack) continue;
+    for (const list of [sceneData.entities, sceneData.frozenEntities]) {
+      const frozen = list === sceneData.frozenEntities;
+      for (const e of list) {
+        activeWholeIds.add(e.id);
+        const pack = this.assets.get(e.kind);
+        if (!pack) continue;
 
-      let entry = this.wholeNodes.get(e.id);
-      if (!entry || entry.kind !== e.kind) {
-        if (entry) this.scene.remove(entry.obj);
-        const obj = pack.whole.clone(true);
-        this.scene.add(obj);
-        entry = { kind: e.kind, obj };
-        this.wholeNodes.set(e.id, entry);
+        let entry = this.wholeNodes.get(e.id);
+        if (!entry || entry.kind !== e.kind) {
+          if (entry) this.scene.remove(entry.obj);
+          const obj = pack.whole.clone(true);
+          this.scene.add(obj);
+          entry = { kind: e.kind, obj, frozen: false };
+          this.wholeNodes.set(e.id, entry);
+        }
+        this.setFrozenLook(entry, frozen);
+
+        const hover = e.hoverAmount ?? 0;
+        const scaleBoost = (e.kind === 'banana' ? 1.18 : 1.08) * (1 + hover * 0.05);
+        const k = frozen ? kFrozen : 1;
+        entry.obj.position.set(this.toWorldX(e.x, shakeX) * k, this.toWorldY(e.y, shakeY) * k, frozen ? frozenZ : hover * 12);
+        entry.obj.scale.setScalar(e.radius * scaleBoost * k);
+        entry.obj.rotation.order = 'XYZ';
+        entry.obj.rotation.set(e.rotX, e.rotY, e.rotZ);
       }
-
-      const hover = e.hoverAmount ?? 0;
-      const scaleBoost = (e.kind === 'banana' ? 1.18 : 1.08) * (1 + hover * 0.05);
-      entry.obj.position.set(this.toWorldX(e.x, shakeX), this.toWorldY(e.y, shakeY), hover * 12);
-      entry.obj.scale.setScalar(e.radius * scaleBoost);
-      entry.obj.rotation.order = 'XYZ';
-      entry.obj.rotation.set(e.rotX, e.rotY, e.rotZ);
     }
     for (const [id, entry] of this.wholeNodes) {
       if (!activeWholeIds.has(id)) {
@@ -358,7 +382,7 @@ export class Fruit3DRenderer {
       }
     }
 
-    // 2. Sync Exploding 3D Crystal Shards
+    // 2. Sync Exploding 3D Crystal Shards (frozen in pause: same backdrop treatment)
     const activeShardIds = new Set<number>();
     for (const s of sceneData.shards) {
       activeShardIds.add(s.id);
@@ -372,14 +396,17 @@ export class Fruit3DRenderer {
         if (entry) this.scene.remove(entry.obj);
         const obj = template.clone(true);
         this.scene.add(obj);
-        entry = { key, obj };
+        entry = { key, obj, frozen: false };
         this.shardNodes.set(s.id, entry);
       }
+      this.setFrozenLook(entry, paused);
 
       const lifeRatio = Math.max(0, Math.min(1, s.life / s.maxLife));
       const popScale = lifeRatio < 0.28 ? lifeRatio / 0.28 : 1.0;
-      entry.obj.position.set(this.toWorldX(s.x, shakeX), this.toWorldY(s.y, shakeY), s.z);
-      entry.obj.scale.setScalar(s.scale * popScale);
+      const z = paused ? frozenZ + Math.max(-150, Math.min(150, s.z)) : s.z;
+      const k = paused ? (camZ - z) / camZ : 1;
+      entry.obj.position.set(this.toWorldX(s.x, shakeX) * k, this.toWorldY(s.y, shakeY) * k, z);
+      entry.obj.scale.setScalar(s.scale * popScale * k);
       entry.obj.rotation.order = 'XYZ';
       entry.obj.rotation.set(s.rotX, s.rotY, s.rotZ);
     }
@@ -390,11 +417,63 @@ export class Fruit3DRenderer {
       }
     }
 
+    // 3. Card occluders: depth-only planes at 0.35 × the backdrop depth, drawn before everything
+    let used = 0;
+    if (paused) {
+      const zo = frozenZ * 0.35;
+      const ko = (camZ - zo) / camZ;
+      for (const e of sceneData.entities) {
+        const c = menuCardRect(e, sceneData.nowMs, this.width);
+        if (!c) continue;
+        let occ = this.occluders[used];
+        if (!occ) {
+          occ = new THREE.Mesh(this.occluderGeo, this.occluderMat);
+          occ.renderOrder = -1;
+          this.occluders.push(occ);
+          this.scene.add(occ);
+        }
+        occ.visible = true;
+        occ.position.set(this.toWorldX(c.x + c.w * 0.5, shakeX) * ko, this.toWorldY(c.y + c.h * 0.5, shakeY) * ko, zo);
+        occ.scale.set((c.w + 4) * ko, (c.h + 4) * ko, 1);
+        used++;
+      }
+    }
+    for (let i = used; i < this.occluders.length; i++) this.occluders[i].visible = false;
+
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Swap a node's materials to their dimmed clones (frozen) or back to the exact originals. */
+  private setFrozenLook(entry: NodeEntry, frozen: boolean): void {
+    if (entry.frozen === frozen) return;
+    entry.frozen = frozen;
+    const swap = (m: THREE.Material): THREE.Material => (frozen ? this.dimmed(m) : (this.originalOf.get(m) ?? m));
+    entry.obj.traverse((node) => {
+      if (!(node instanceof THREE.Mesh || node instanceof THREE.LineSegments)) return;
+      node.material = Array.isArray(node.material) ? node.material.map(swap) : swap(node.material);
+    });
+  }
+
+  private dimmed(m: THREE.Material): THREE.Material {
+    const cached = this.dimmedOf.get(m);
+    if (cached) return cached;
+    const d = m.clone();
+    if (d instanceof THREE.MeshStandardMaterial) {
+      d.color.multiplyScalar(FROZEN_DIM);
+      d.emissive.multiplyScalar(FROZEN_DIM);
+    } else if (d instanceof THREE.LineBasicMaterial) {
+      d.opacity *= FROZEN_DIM;
+    }
+    this.dimmedOf.set(m, d);
+    this.originalOf.set(d, m);
+    return d;
   }
 
   dispose(): void {
     this.disposed = true;
+    for (const d of this.dimmedOf.values()) d.dispose();
+    this.occluderGeo.dispose();
+    this.occluderMat.dispose();
     this.envRT.dispose();
     this.pmrem.dispose();
     this.renderer.dispose();

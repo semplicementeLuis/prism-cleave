@@ -98,6 +98,25 @@ export function menuCardMetrics(cardW: number, radius: number): {
   return { cardW, cardH, fruitOffset: cardH * 0.36 };
 }
 
+export interface MenuCardRect { x: number; y: number; w: number; h: number; appear: number }
+
+/**
+ * Where a carved card is drawn this frame (unshaken screen px), including its staggered rise-in.
+ * Shared by the 2D card painter and the 3D/overlay layers that must stay behind the cards.
+ * Null for entities that are not cards or have not appeared yet.
+ */
+export function menuCardRect(entity: FruitEntity, nowMs: number, viewportW: number): MenuCardRect | null {
+  if (!entity.menuAction || !entity.menuCardWidth) return null;
+  const ax = entity.anchorX ?? entity.x;
+  const ay = entity.anchorY ?? entity.y;
+  const { cardW: w, cardH: h, fruitOffset } = menuCardMetrics(entity.menuCardWidth, entity.radius);
+  const delay = (ax / Math.max(1, viewportW)) * 160;
+  const k = Math.max(0, Math.min(1, (nowMs - entity.spawnedAtMs - delay) / 560));
+  const appear = 1 - Math.pow(1 - k, 3);
+  if (appear <= 0.001) return null;
+  return { x: ax - w * 0.5, y: ay - fruitOffset + (1 - appear) * 16, w, h, appear };
+}
+
 export interface FruitEntity {
   id: number;
   kind: FruitKind;
