@@ -1,7 +1,7 @@
 import { CARD_FRUIT_FRAC, CARD_HOVER_SCALE, menuCardRect, type FruitEntity, type MenuCardRect } from '../games/fruitNinja/types.js';
 import { hexToRgb, rgba } from '../ui/gemMath.js';
 import { FloatBody, HUD_FLOATS, type FloatParams } from './floatBody.js';
-import { KEY_LIGHT } from './palette.js';
+import { KEY_LIGHT, STONE_BASE } from './palette.js';
 import { mulberry32 } from './random.js';
 import { deviceRatio, drawEngraved, fontsEpoch, FONT_SERIF, FONT_UI, measureTracked, renderRockSprite } from './rockSprite.js';
 import { LruCache, quantizeWidth, SettledKeys } from './spriteCache.js';
@@ -97,39 +97,40 @@ function trace(ctx: CanvasRenderingContext2D, pts: Pt[], k = 1, ox = 0, oy = 0):
   ctx.closePath();
 }
 
+interface Crystal { x: number; y: number; len: number; a: number; keyLit: number }
+
 /**
- * One druse crystal growing inward from (x, y) along angle `a` (pointing at the hollow's centre):
- * dark stone-coloured faces, only the tip catching light (`tip` colour at `tipA`).
+ * One druse crystal: a short faceted prism seen end-on, a narrow wedge from its base (x, y) on the
+ * wall pointing along `a` (towards the hollow's centre). Base width ≈ 40 % of its length, split
+ * along its axis into a light face (towards the top-left key light) and a dark face. No outline.
+ * `keyLit` > 0 adds a 1–2 px key-light spark at the tip (upper-left half of the ring only).
  */
-function crystal(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, len: number, a: number, base: string, tip: string, tipA: number): void {
-  const ux = Math.cos(a), uy = Math.sin(a); // inward
+function crystal(ctx: CanvasRenderingContext2D, c: Crystal, light: string, dark: string, widthK: number): void {
+  const ux = Math.cos(c.a), uy = Math.sin(c.a); // inward
   const vx = -uy, vy = ux; // across
-  const tx = x + ux * len, ty = y + uy * len;
-  const sx = x + ux * len * 0.7, sy = y + uy * len * 0.7; // shoulder
-  const hw = w / 2;
-  ctx.beginPath();
-  ctx.moveTo(x - vx * hw, y - vy * hw);
-  ctx.lineTo(sx - vx * hw, sy - vy * hw);
-  ctx.lineTo(tx, ty);
-  ctx.lineTo(x, y);
-  ctx.closePath();
-  ctx.fillStyle = mixHex(base, '#ffffff', 0.07);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(tx, ty);
-  ctx.lineTo(sx + vx * hw, sy + vy * hw);
-  ctx.lineTo(x + vx * hw, y + vy * hw);
-  ctx.closePath();
-  ctx.fillStyle = mixHex(base, '#000000', 0.4);
-  ctx.fill();
-  if (tipA > 0.01) {
+  const hw = c.len * widthK * 0.5;
+  const tx = c.x + ux * c.len, ty = c.y + uy * c.len;
+  // which side of the axis faces the key light (from the top-left: direction (−1, −1))
+  const litSide = vx * -0.7071 + vy * -0.7071 >= 0 ? 1 : -1;
+  const face = (side: number, fill: string): void => {
     ctx.beginPath();
-    ctx.moveTo(sx - vx * hw * 0.9, sy - vy * hw * 0.9);
+    ctx.moveTo(c.x, c.y);
+    ctx.lineTo(c.x + vx * hw * side, c.y + vy * hw * side);
     ctx.lineTo(tx, ty);
-    ctx.lineTo(sx + vx * hw * 0.2, sy + vy * hw * 0.2);
     ctx.closePath();
-    ctx.fillStyle = rgba(tip, tipA);
+    ctx.fillStyle = fill;
+    ctx.fill();
+  };
+  face(-litSide, dark);
+  face(litSide, light);
+  if (c.keyLit > 0) {
+    const L = Math.min(2.2, c.len * 0.3);
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(tx - ux * L + vx * litSide * L * 0.5, ty - uy * L + vy * litSide * L * 0.5);
+    ctx.lineTo(tx - ux * L * 0.6, ty - uy * L * 0.6);
+    ctx.closePath();
+    ctx.fillStyle = rgba(KEY_LIGHT, c.keyLit);
     ctx.fill();
   }
 }
@@ -158,51 +159,70 @@ function bakeBody(w: number, color: string, dpr: number): HTMLCanvasElement {
   ctx.save();
   trace(ctx, cav);
   ctx.clip();
-  // the back of the hollow holds a dim mode-coloured light; it darkens towards the inside rim
-  const back = ctx.createRadialGradient(g.cx, g.cy + g.ry * 0.15, 0, g.cx, g.cy, R);
-  back.addColorStop(0, mixHex('#1d1726', color, 0.28));
-  back.addColorStop(0.55, '#100c17');
-  back.addColorStop(1, '#030205');
+  // a lit hollow, not a hole: dark stone at the rim, the mode colour glowing behind the fruit
+  ctx.fillStyle = '#100d14';
+  ctx.fillRect(g.cx - R, g.cy - R, R * 2, R * 2);
+  const back = ctx.createRadialGradient(g.cx, g.cy + g.ry * 0.1, 0, g.cx, g.cy + g.ry * 0.1, R);
+  back.addColorStop(0, rgba(color, 0.18));
+  back.addColorStop(0.6, rgba(color, 0.07));
+  back.addColorStop(1, rgba(color, 0));
   ctx.fillStyle = back;
   ctx.fillRect(g.cx - R, g.cy - R, R * 2, R * 2);
+  // concave: a soft inner shadow under the upper-left rim (the wall that faces away from the star)
+  const sh = ctx.createLinearGradient(g.cx - g.rx, g.cy - g.ry, g.cx + g.rx * 0.3, g.cy + g.ry * 0.3);
+  sh.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+  sh.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.lineJoin = 'round';
   trace(ctx, cav);
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
-  ctx.lineWidth = w * 0.16;
+  ctx.strokeStyle = sh;
+  ctx.lineWidth = w * 0.14;
   ctx.stroke();
 
-  // druse: sparse clusters with bare-stone gaps, dark stone-coloured crystals, lit tips only
+  // druse: 7–9 clusters of 3–6 faceted crystals along the wall, bare stone between them
   const rng = mulberry32(seed + 2);
-  const ph = rng() * Math.PI * 2, ph2 = rng() * Math.PI * 2;
   const s = w / 200;
-  const base = mixHex('#2a2533', color, 0.2);
-  const tipGlow = mixHex(color, '#ffffff', 0.25);
-  for (let i = 0; i < cav.length; i++) {
-    const [px, py] = cav[i];
-    const ang = Math.atan2(py - g.cy, px - g.cx); // outward
-    const dens = 0.45 + 0.35 * Math.sin(3 * ang + ph) + 0.2 * Math.sin(7 * ang + ph2);
-    if (rng() > dens) continue; // a gap: bare stone shows
-    const count = dens > 0.75 ? 2 : 1;
+  const n = cav.length;
+  const clusters = 7 + Math.floor(rng() * 3);
+  const start = rng() * Math.PI * 2;
+  const list: Crystal[] = [];
+  for (let k = 0; k < clusters; k++) {
+    const centre = start + ((k + (rng() - 0.5) * 0.5) / clusters) * Math.PI * 2;
+    const count = 3 + Math.floor(rng() * 4);
+    const span = 0.16 + rng() * 0.1;
     for (let m = 0; m < count; m++) {
-      const jitter = (rng() - 0.5) * 0.7;
-      const inward = ang + Math.PI + jitter;
-      const len = (5 + rng() * 12 + (dens > 0.75 ? 4 : 0)) * s;
-      const cw = (2.5 + rng() * 4) * s;
-      const off = (rng() - 0.5) * 6 * s;
-      const bx = px + Math.cos(ang + Math.PI / 2) * off - Math.cos(ang) * m * 2 * s;
-      const by = py + Math.sin(ang + Math.PI / 2) * off - Math.sin(ang) * m * 2 * s;
-      // the key star reaches the top-left inner edge; elsewhere the tips only catch the cavity glow
-      const key = Math.max(0, -(Math.cos(ang) + Math.sin(ang)) * 0.7071);
-      const lit = key > 0.35;
-      crystal(ctx, bx, by, cw, len, inward, base, lit ? KEY_LIGHT : tipGlow, lit ? 0.18 + 0.4 * key : 0.22);
+      const th = centre + (rng() - 0.5) * 2 * span;
+      // base on the wall at angle th (outline sampled by index), sunk a little into the stone
+      const fi = ((((th / (Math.PI * 2)) % 1) + 1) % 1) * n;
+      const i0 = Math.floor(fi) % n, i1 = (i0 + 1) % n, f = fi - Math.floor(fi);
+      const px = cav[i0][0] + (cav[i1][0] - cav[i0][0]) * f;
+      const py = cav[i0][1] + (cav[i1][1] - cav[i0][1]) * f;
+      const out = Math.atan2(py - g.cy, px - g.cx);
+      const sink = 2 * s;
+      const len = (7 + rng() * 13) * s * (m === 0 ? 1.15 : 1);
+      // upper-left half of the ring catches the star on its tips
+      const ul = -(Math.cos(out) + Math.sin(out)) * 0.7071;
+      list.push({
+        x: px + Math.cos(out) * sink,
+        y: py + Math.sin(out) * sink,
+        len,
+        a: out + Math.PI + (rng() - 0.5) * 0.6,
+        keyLit: ul > 0.15 ? 0.6 + 0.2 * Math.min(1, ul) : 0,
+      });
     }
   }
-  // soft overhang shadow on the upper-left wall
-  const shade = ctx.createLinearGradient(g.cx - g.rx, g.cy - g.ry, g.cx + g.rx * 0.6, g.cy + g.ry);
-  shade.addColorStop(0, 'rgba(0, 0, 0, 0.35)');
-  shade.addColorStop(0.6, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = shade;
-  ctx.fillRect(g.cx - R, g.cy - R, R * 2, R * 2);
+  // back (long) crystals first, short ones overlap them in front
+  list.sort((p, q) => q.len - p.len);
+  const light = mixHex(color, KEY_LIGHT, 0.55);
+  const dark = mixHex(color, STONE_BASE, 0.75);
+  const lightBack = mixHex(light, STONE_BASE, 0.3);
+  const darkBack = mixHex(dark, STONE_BASE, 0.3);
+  const longest = list.length ? list[0].len : 1;
+  ctx.globalAlpha = 0.9; // mid-tones: the fruit stays the brightest thing in the hollow
+  for (const c of list) {
+    const isBack = c.len > longest * 0.7;
+    crystal(ctx, c, isBack ? lightBack : light, isBack ? darkBack : dark, 0.35 + rng() * 0.1);
+  }
+  ctx.globalAlpha = 1;
   ctx.restore();
 
   // the cut: dark broken rim, lower-right lip catching the key light
