@@ -1,0 +1,1320 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Prism Cleave Design Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Manrope:wght@400;500;600;700;800&family=Chakra+Petch:wght@500;600;700&family=Marcellus+SC&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet" />
+<style>
+:root{
+  --bg:#05060b; --ink:#eef2fb; --muted:#8d97ad; --line:rgba(200,215,255,.12);
+  --ui:'Manrope',system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--ui);-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1180px;margin:0 auto;padding:48px 24px 120px}
+@media (max-width:640px){.wrap{padding:28px 16px 80px}}
+
+/* ---------- header ---------- */
+.eyebrow{font-size:11px;letter-spacing:.32em;text-transform:uppercase;color:#7fb9e6;font-weight:700}
+h1{font-family:'Cinzel',serif;font-weight:600;font-size:clamp(30px,5vw,52px);letter-spacing:.08em;margin:10px 0 14px}
+.lede{max-width:720px;color:#b9c3d8;line-height:1.65;font-size:15.5px}
+.lede b{color:var(--ink)}
+
+/* ---------- control bar ---------- */
+.controls{position:sticky;top:0;z-index:50;margin:32px -24px 8px;padding:14px 24px;background:rgba(5,6,11,.86);backdrop-filter:blur(14px);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:14px 26px;align-items:center}
+@media (max-width:640px){.controls{margin:24px -16px 8px;padding:12px 16px}}
+.ctl{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ctl-label{font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button,.btn{appearance:none;border:0;background:transparent;color:#c9d2e6;font:600 12.5px var(--ui);padding:7px 12px;cursor:pointer;white-space:nowrap}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:rgba(143,227,255,.12);color:#fff}
+.btn{border:1px solid var(--line);border-radius:7px}
+.btn:hover,.seg button:hover{background:rgba(255,255,255,.06)}
+.btn.primary{border-color:rgba(255,61,110,.45);color:#ffd5df}
+.swatches{display:inline-flex;gap:3px;margin-left:6px;vertical-align:middle}
+.swatches i{width:8px;height:8px;transform:rotate(45deg);display:inline-block}
+
+/* ---------- direction sections ---------- */
+section.dir{margin-top:72px}
+.dir-head{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;align-items:baseline}
+.dir-letter{font-family:'Cinzel',serif;font-size:56px;line-height:.9;color:transparent;-webkit-text-stroke:1px rgba(220,230,255,.35);grid-row:span 2}
+.dir-name{font-size:26px;margin:0;font-weight:600}
+.dir-tag{color:var(--muted);font-size:14px}
+.dir-body{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:28px;margin-top:22px}
+@media (max-width:960px){.dir-body{grid-template-columns:1fr}}
+.notes{font-size:14px;line-height:1.6;color:#b9c3d8}
+.notes h4{font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted);margin:18px 0 6px}
+.notes h4:first-child{margin-top:0}
+.notes ul{margin:0;padding-left:18px}
+.notes li{margin:3px 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:7px;font-size:12px;padding:4px 9px 4px 6px;border:1px solid var(--line);border-radius:99px;color:#cdd5e6}
+.chip i{width:14px;height:14px;border-radius:50%;display:inline-block;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15)}
+
+/* ---------- game frame mock ---------- */
+.frame{position:relative;aspect-ratio:16/9;width:100%;border-radius:10px;overflow:hidden;container-type:inline-size;border:1px solid var(--line);background:#000}
+.frame canvas.space{position:absolute;inset:0;width:100%;height:100%;display:block}
+.frame .hud-lives{position:absolute;left:50%;top:2.2cqw;transform:translateX(-50%);width:30cqw}
+.frame .hud-lives svg{width:100%;height:auto;display:block;overflow:visible}
+.frame .hud-score{position:absolute;left:2.6cqw;top:2.2cqw}
+.frame .hud-pause{position:absolute;right:2.6cqw;top:2.6cqw}
+.frame .fruit{position:absolute;width:13cqw;filter:drop-shadow(0 0 2.4cqw var(--fg,rgba(255,80,110,.35)))}
+.frame .trail{position:absolute;inset:0;pointer-events:none}
+.frame-caption{font-size:12px;color:var(--muted);margin-top:8px}
+
+/* gems: shared states */
+.slot .gem{transition:filter .6s ease, opacity .5s ease, transform .5s cubic-bezier(.2,1.4,.4,1);transform-box:fill-box;transform-origin:center}
+.slot .glow{transition:opacity .6s ease}
+.slot .crack{opacity:0;transition:opacity .25s ease .15s}
+.slot .ember{opacity:0;transition:opacity .6s}
+.slot.lost .gem{filter:saturate(.05) brightness(.3) contrast(1.15)}
+.slot.lost .glow{opacity:0}
+.slot.lost .spark{opacity:0}
+body[data-off=crack] .slot.lost .crack{opacity:1}
+body[data-off=empty] .slot.lost .gem{opacity:0;transform:scale(.55)}
+body[data-off=ember] .slot.lost .gem{filter:saturate(.35) brightness(.22)}
+body[data-off=ember] .slot.lost .ember{opacity:1;animation:ember 2.8s ease-in-out infinite}
+@keyframes ember{0%,100%{opacity:.25}50%{opacity:.6}}
+.slot.last .glow{animation:beat 1.1s ease-in-out infinite}
+.slot.last .gem{animation:beatGem 1.1s ease-in-out infinite}
+@keyframes beat{0%,100%{opacity:.55}50%{opacity:1}}
+@keyframes beatGem{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+.spark{animation:twinkle 3.2s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes twinkle{0%,100%{opacity:.15;transform:scale(.6)}45%{opacity:1;transform:scale(1)}}
+.shard{animation:shard .75s cubic-bezier(.15,.7,.35,1) forwards;transform-box:fill-box;transform-origin:center}
+@keyframes shard{from{transform:translate(0,0) rotate(0);opacity:1}to{transform:translate(var(--dx),var(--dy)) rotate(var(--rot));opacity:0}}
+.flash{animation:flash .5s ease-out forwards;transform-box:fill-box;transform-origin:center}
+@keyframes flash{from{opacity:.9;transform:scale(.6)}to{opacity:0;transform:scale(1.8)}}
+
+/* ---------- side components ---------- */
+.parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px}
+@media (max-width:760px){.parts{grid-template-columns:1fr}}
+.part{border:1px solid var(--line);border-radius:10px;padding:36px 18px 18px;min-height:220px;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#07080e;overflow:hidden}
+.part-label{position:absolute;top:10px;left:12px;font-size:10px;letter-spacing:.2em;color:var(--muted);text-transform:uppercase;font-weight:700}
+
+/* ===== A — GEODE ===== */
+.A .score .lbl{font:700 1cqw var(--ui);letter-spacing:.35em;color:rgba(200,180,255,.6)}
+.A .score .num{font:600 4.6cqw/1 'Cinzel',serif;background:linear-gradient(180deg,#fff 0%,#e7d9ff 45%,#9a7bff 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 1.2cqw rgba(160,120,255,.45))}
+.A .score .rec{font:600 1cqw var(--ui);letter-spacing:.2em;color:rgba(210,200,235,.5);margin-top:.5cqw}
+.A .pausebtn{font:600 1.1cqw var(--ui);letter-spacing:.14em;color:#d8ccf5;padding:.7cqw 1.2cqw;border-radius:.4cqw;background:linear-gradient(180deg,#2a2630,#17151b);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),inset 0 -1px 0 rgba(0,0,0,.6),0 0 0 1px rgba(180,150,255,.18)}
+.A-card{width:200px;aspect-ratio:3/4;position:relative}
+.A-btn{font:600 13px 'Cinzel',serif;letter-spacing:.18em;color:#f1eaff;padding:13px 26px;border:0;border-radius:4px;position:relative;cursor:pointer;
+  background:linear-gradient(180deg,#34303b 0%,#1c1a21 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 -2px 0 rgba(0,0,0,.6),0 0 0 1px #0d0c10,0 0 0 2px rgba(180,140,255,.35),0 0 22px rgba(160,110,255,.25)}
+.A-btn::before{content:'';position:absolute;inset:3px;border-radius:2px;border:1px solid rgba(200,170,255,.18)}
+
+/* ===== B — METEORITE ===== */
+.B .score .lbl{font:600 1cqw 'Chakra Petch',monospace;letter-spacing:.3em;color:rgba(255,200,120,.65)}
+.B .score .num{font:600 4.8cqw/1 'Chakra Petch',monospace;color:#ffe2b0;text-shadow:0 0 1.4cqw rgba(255,170,60,.5),0 0 .2cqw rgba(255,240,210,.9);letter-spacing:.04em}
+.B .score .rec{font:500 1cqw 'Chakra Petch',monospace;letter-spacing:.2em;color:rgba(200,205,220,.5);margin-top:.4cqw}
+.B .pausebtn{font:600 1.1cqw 'Chakra Petch',monospace;letter-spacing:.18em;color:#ffdcae;padding:.7cqw 1.2cqw;clip-path:polygon(.7cqw 0,100% 0,100% calc(100% - .7cqw),calc(100% - .7cqw) 100%,0 100%,0 .7cqw);background:linear-gradient(135deg,#3a3d44,#1b1d22);box-shadow:inset 0 0 0 1px rgba(255,190,110,.3)}
+.B-btn{font:600 13px 'Chakra Petch',monospace;letter-spacing:.22em;color:#1a1208;padding:13px 28px;border:0;cursor:pointer;
+  clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);
+  background:linear-gradient(180deg,#ffe0a8 0%,#f0a64a 55%,#b86a1c 100%);box-shadow:0 0 24px rgba(255,170,60,.4)}
+
+/* ===== C — OBSIDIAN ===== */
+.C .score .lbl{font:400 1.05cqw 'Marcellus SC',serif;letter-spacing:.35em;color:rgba(230,200,140,.65)}
+.C .score .num{font:500 5cqw/1 'Cormorant Garamond',serif;background:linear-gradient(180deg,#fff6dc 0%,#e7c27a 55%,#9a6d2a 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.C .score .rec{font:italic 500 1.2cqw 'Cormorant Garamond',serif;color:rgba(220,210,190,.55);margin-top:.2cqw}
+.C .pausebtn{font:400 1.1cqw 'Marcellus SC',serif;letter-spacing:.2em;color:#ecd7a6;padding:.7cqw 1.3cqw;background:linear-gradient(160deg,#16151a 0%,#050506 60%,#141317 100%);box-shadow:inset 0 0 0 1px rgba(231,194,122,.35),inset 0 0 0 .35cqw #070708,inset 0 0 0 calc(.35cqw + 1px) rgba(231,194,122,.15)}
+.C-btn{font:400 14px 'Marcellus SC',serif;letter-spacing:.26em;color:#f3dfae;padding:14px 30px;border:0;cursor:pointer;position:relative;
+  background:linear-gradient(160deg,#1b1a20 0%,#060607 55%,#18171c 100%);
+  box-shadow:inset 0 0 0 1px rgba(231,194,122,.55),inset 0 0 0 4px #060607,inset 0 0 0 5px rgba(231,194,122,.22),0 10px 30px rgba(0,0,0,.6)}
+
+/* ---------- lives gallery ---------- */
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px;margin-top:18px}
+.gcard{border:1px solid var(--line);border-radius:10px;padding:16px;background:#07080e}
+.gcard svg{width:100%;height:auto;display:block;overflow:visible}
+.gcard h5{margin:12px 0 4px;font-size:14px}
+.gcard p{margin:0;font-size:13px;color:var(--muted);line-height:1.5}
+
+/* ---------- discussion ---------- */
+.discuss{margin-top:80px;border-top:1px solid var(--line);padding-top:40px}
+.discuss h2{font-family:'Cinzel',serif;font-weight:600;letter-spacing:.06em;font-size:28px;margin:0 0 18px}
+.qgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.q{border:1px solid var(--line);border-radius:10px;padding:18px;background:#07080e}
+.q h3{font-size:15px;margin:0 0 8px}
+.q p{margin:0;color:#b9c3d8;font-size:14px;line-height:1.6}
+.rec-box{margin-top:22px;padding:20px 22px;border-radius:10px;border:1px solid rgba(180,140,255,.35);background:linear-gradient(135deg,rgba(120,80,220,.12),rgba(10,10,20,.4))}
+.rec-box h3{margin:0 0 8px;font-size:15px;letter-spacing:.04em}
+.rec-box p{margin:0;line-height:1.65;color:#d4d0e6;font-size:14.5px}
+/* ---------- world prototype ---------- */
+.stage{position:relative;aspect-ratio:16/9;width:100%;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#05040a;cursor:crosshair;container-type:inline-size;margin-top:28px;touch-action:none;user-select:none}
+.world-bg,.world-fx{position:absolute;inset:0;width:100%;height:100%;display:block}
+.world-fx{pointer-events:none;z-index:5}
+.fruit-layer{position:absolute;inset:0;z-index:2;pointer-events:none}
+.wfruit{position:absolute;left:0;top:0;will-change:transform}
+.wfruit svg{width:100%;height:auto;display:block;overflow:visible}
+.wbody{position:absolute;z-index:3;will-change:transform}
+.wbody svg{width:100%;height:auto;display:block;overflow:visible}
+#bLives{left:35cqw;top:1.4cqw;width:30cqw}
+#bScore{left:1.8cqw;top:1.6cqw;width:15cqw}
+#bPause{right:2cqw;top:1.9cqw;width:5.4cqw}
+.light-tags{position:absolute;inset:0;z-index:6;pointer-events:none;opacity:0;transition:opacity .3s}
+.stage.show-lights .light-tags{opacity:1}
+.lt{position:absolute;font:600 max(10px,1cqw) var(--ui);letter-spacing:.06em;color:#e9edff;background:rgba(10,8,18,.78);border:1px solid rgba(200,210,255,.2);padding:.4cqw .7cqw;border-radius:5px;white-space:nowrap;display:flex;align-items:center;gap:.5cqw}
+.lt-dot{width:.7cqw;height:.7cqw;border-radius:50%;background:#dfe8ff;box-shadow:0 0 8px #dfe8ff}
+.lt-star{left:2cqw;top:12cqw}
+.lt-geode{left:50%;transform:translateX(-50%);bottom:3cqw}
+.lt-geode .lt-dot{background:#8f6bff;box-shadow:0 0 8px #8f6bff}
+.lt-near{left:37cqw;top:11.5cqw;color:#cfd6ea}
+.lt-far{right:6cqw;top:30cqw;color:#9aa3b8}
+.stage-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+.stage-bar .btn[aria-pressed=true]{background:rgba(143,110,255,.16);color:#fff;border-color:rgba(160,130,255,.5)}
+.stage-hint{font-size:12.5px;color:var(--muted);margin-left:auto}
+h2.sub{font-family:'Cinzel',serif;font-weight:600;letter-spacing:.06em;font-size:24px;margin:48px 0 16px}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+.rule{border:1px solid var(--line);border-radius:10px;padding:16px 18px;background:linear-gradient(180deg,#0b0a10,#07070b)}
+.rule b{font-size:14px;letter-spacing:.02em}
+.rule p{margin:7px 0 0;font-size:13.5px;line-height:1.6;color:#b9c3d8}
+details.past{margin-top:72px;border-top:1px solid var(--line);padding-top:24px}
+details.past>summary{cursor:pointer;font-size:14px;color:#c9d2e6;font-weight:600;letter-spacing:.02em;list-style:none}
+details.past>summary::before{content:'▸ ';color:var(--muted)}
+details.past[open]>summary::before{content:'▾ '}
+details.past .controls{position:static;margin:18px 0 0;border:1px solid var(--line);border-radius:10px}
+code{font-size:12.5px;background:rgba(255,255,255,.06);padding:1px 5px;border-radius:4px}
+</style>
+</head>
+<body data-off="empty" data-trio="prism">
+
+<!-- shared SVG filters (stone textures) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- basalt: grainy rough rock -->
+    <filter id="tex-basalt" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="4" seed="7" result="n"/>
+      <feDiffuseLighting in="n" surfaceScale="2.2" lighting-color="#6d6876" result="l"><feDistantLight azimuth="230" elevation="52"/></feDiffuseLighting>
+      <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="3" seed="2" result="big"/>
+      <feColorMatrix in="big" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1.4 -0.45" result="blot"/>
+      <feComposite in="l" in2="blot" operator="arithmetic" k1="0" k2="1" k3="-0.35" k4="0" result="t"/>
+      <feComposite in="t" in2="SourceGraphic" operator="in"/>
+    </filter>
+    <!-- meteorite: iron with grain -->
+    <filter id="tex-iron" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.02 0.6" numOctaves="3" seed="11" result="n"/>
+      <feDiffuseLighting in="n" surfaceScale="1.3" lighting-color="#4b4f58" result="l"><feDistantLight azimuth="210" elevation="60"/></feDiffuseLighting>
+      <feComposite in="l" in2="SourceGraphic" operator="in"/>
+    </filter>
+    <filter id="tex-pits" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="turbulence" baseFrequency="0.09" numOctaves="2" seed="4" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -2.2 0 0 0 1.25" result="pits"/>
+      <feComposite in="pits" in2="SourceGraphic" operator="in"/>
+    </filter>
+    <!-- obsidian: very fine glassy noise -->
+    <filter id="tex-obsidian" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012 0.05" numOctaves="2" seed="9" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 0.05  0 0 0 0 0.05  0 0 0 0 0.07  0 0 0 0.5 -0.1" result="t"/>
+      <feComposite in="t" in2="SourceGraphic" operator="in"/>
+    </filter>
+    <filter id="soft-glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+    <filter id="soft-glow-s" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2"/></filter>
+  </defs>
+</svg>
+
+<div class="wrap">
+  <div class="eyebrow">Prism Cleave · Laboratorio di design</div>
+  <h1>Geode alla deriva</h1>
+  <p class="lede">Direzione scelta: <b>Geode</b>, gemme <b>Prisma</b>, vita persa = <b>castone vuoto</b>. Qui sotto un prototipo vivo: nessun pannello è "appiccicato" allo schermo, ogni elemento è un oggetto che esiste nello spazio del gioco, con una ragione fisica per stare dove sta. Muovi il mouse sulla scena, taglia i frutti passandoci sopra veloce, perdi una vita.</p>
+
+  <section class="world" id="world">
+    <div class="stage" id="stage">
+      <canvas class="world-bg" id="worldBg"></canvas>
+      <div class="wbody" id="bScore"></div>
+      <div class="wbody" id="bLives"></div>
+      <div class="wbody" id="bPause"></div>
+      <div class="fruit-layer" id="fruitLayer"></div>
+      <canvas class="world-fx" id="worldFx"></canvas>
+      <div class="light-tags" aria-hidden="true">
+        <div class="lt lt-star"><span class="lt-dot"></span>Luce chiave · stella fredda fuori campo, alto-sinistra</div>
+        <div class="lt lt-geode"><span class="lt-dot"></span>Luce di riempimento · bagliore viola della geode, dal basso</div>
+        <div class="lt lt-near">Vicino alla camera · si sposta di più</div>
+        <div class="lt lt-far">Lontano · si sposta appena</div>
+      </div>
+    </div>
+    <div class="stage-bar">
+      <button class="btn primary" id="wLose">− Perdi una vita</button>
+      <button class="btn" id="wNew">Nuova partita</button>
+      <button class="btn" id="wLights" aria-pressed="false">Mostra luci e profondità</button>
+      <span class="stage-hint">Score: taglia i frutti passandoci sopra col mouse</span>
+    </div>
+
+    <h2 class="sub">Le regole del mondo</h2>
+    <div class="rules">
+      <div class="rule"><b>1 · Un solo universo</b><p>Ogni elemento dell'interfaccia è un oggetto fisico nello spazio del gioco. Niente rettangoli di vetro sopra la scena: vite, punti e pausa sono frammenti di roccia.</p></div>
+      <div class="rule"><b>2 · Tutto galleggia</b><p>I frammenti derivano in assenza di gravità: 2–3 px, cicli di 6–9 s, mai sincronizzati tra loro. Sono più vicini alla camera dello sfondo, quindi con il mirino si spostano di più (parallasse).</p></div>
+      <div class="rule"><b>3 · Sempre le stesse due luci</b><p>Una stella fredda in alto a sinistra, visibile nello sfondo, accende i bordi superiori e le faccette delle gemme. Il bagliore viola della geode sotto lo schermo illumina il lato inferiore di ogni roccia.</p></div>
+      <div class="rule"><b>4 · Causa ed effetto</b><p>Quando una gemma salta dal castone, la roccia rincula e oscilla. Quando tagli un frutto, la sua luce vola fino alla pietra dei punti, che si illumina e riceve una piccola spinta.</p></div>
+      <div class="rule"><b>5 · Un'origine comune</b><p>Frutti e gemme nascono dalla grande geode sotto lo schermo, che attira a sé ciò che ne esce: i frutti salgono e ricadono, una vita persa ci precipita dentro, a nuova partita le gemme risalgono e si incastonano. I frammenti dell'HUD sono abbastanza lontani da restare sospesi.</p></div>
+      <div class="rule"><b>6 · Incisioni, non stampe</b><p>Numeri ed etichette sono scolpiti nella pietra. I punti sono riempiti della luce raccolta dai frutti, quindi brillano dello stesso cristallo.</p></div>
+      <div class="rule"><b>7 · Leggerezza</b><p>Al massimo tre frammenti sull'HUD, piccoli e ai bordi. Pietra scura e opaca, senza saturazione: il colore appartiene solo a frutti e gemme.</p></div>
+      <div class="rule"><b>8 · Movimento rispettoso</b><p>Con "riduci movimento" attivo nel sistema, tutto resta fermo e le transizioni diventano dissolvenze.</p></div>
+    </div>
+  </section>
+
+  <details class="past">
+  <summary>Esplorazioni precedenti (A · B · C e varianti delle vite)</summary>
+
+  <div class="controls">
+    <div class="ctl">
+      <span class="ctl-label">Vite</span>
+      <button class="btn primary" id="lose">− Perdi una vita</button>
+      <button class="btn" id="restore">Ripristina</button>
+    </div>
+    <div class="ctl">
+      <span class="ctl-label">Colori gemme</span>
+      <div class="seg" id="trioSeg">
+        <button data-v="fruit">Frutti</button>
+        <button data-v="prism" aria-pressed="true">Prisma</button>
+        <button data-v="geode">Geode</button>
+        <button data-v="mono">Rubino ×3</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <span class="ctl-label">Vita persa</span>
+      <div class="seg" id="offSeg">
+        <button data-v="dark">Spenta</button>
+        <button data-v="crack">Incrinata</button>
+        <button data-v="ember">Brace</button>
+        <button data-v="empty" aria-pressed="true">Castone vuoto</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= A ================= -->
+  <section class="dir A" id="A">
+    <div class="dir-head">
+      <div class="dir-letter">A</div>
+      <h2 class="dir-name">Geode</h2>
+      <div class="dir-tag">Pietra grezza fuori, cristallo vivo dentro. Ogni elemento è una roccia spaccata che rivela luce.</div>
+    </div>
+    <div class="dir-body">
+      <div>
+        <div class="frame" data-space="geode">
+          <canvas class="space"></canvas>
+          <div class="hud-score score"><div class="lbl">PUNTI</div><div class="num">1.284</div><div class="rec">◆ RECORD 2.040</div></div>
+          <div class="hud-lives" data-plaque="A"></div>
+          <div class="hud-pause"><span class="pausebtn">❚❚ PAUSA</span></div>
+          <div class="fruit" style="left:20cqw;top:30cqw;--fg:rgba(255,80,110,.4)" data-fruit="#ff3d6e"></div>
+          <div class="fruit" style="left:64cqw;top:22cqw;width:10cqw;--fg:rgba(255,160,60,.4)" data-fruit="#ff9f43"></div>
+        </div>
+        <div class="frame-caption">Sfondo: spazio viola-ardesia con polvere minerale e frammenti di roccia che fluttuano.</div>
+        <div class="parts">
+          <div class="part"><span class="part-label">Vite · zoom</span><div style="width:100%" data-plaque="A"></div></div>
+          <div class="part"><span class="part-label">Carta menu</span><div class="A-card" data-card="A"></div></div>
+          <div class="part"><span class="part-label">Bottone</span><button class="A-btn">GIOCA ANCORA</button></div>
+        </div>
+      </div>
+      <div class="notes">
+        <h4>Materiali</h4>
+        <div class="chips">
+          <span class="chip"><i style="background:#2a2730"></i>Basalto</span>
+          <span class="chip"><i style="background:#9a7bff"></i>Ametista</span>
+          <span class="chip"><i style="background:#d9cfff"></i>Quarzo</span>
+          <span class="chip"><i style="background:#120f1c"></i>Cosmo viola</span>
+        </div>
+        <h4>Tipografia</h4>
+        <ul><li>Titoli: Cinzel (incisa)</li><li>Testo: Manrope</li></ul>
+        <h4>Idea forte</h4>
+        <ul>
+          <li>Placche dal bordo irregolare, come roccia spaccata a mano</li>
+          <li>L'interno dei castoni è foderato di cristalli (druse)</li>
+          <li>Le carte del menu sono mezze geodi: il frutto sta nella cavità</li>
+        </ul>
+        <h4>Rischi</h4>
+        <ul><li>Le texture di pietra vanno tenute scure o rubano attenzione alla frutta</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= B ================= -->
+  <section class="dir B" id="B">
+    <div class="dir-head">
+      <div class="dir-letter">B</div>
+      <h2 class="dir-name">Meteorite</h2>
+      <div class="dir-tag">Ferro siderale e gemme-stella. Un'estetica più "tecnica", da reliquia caduta dallo spazio.</div>
+    </div>
+    <div class="dir-body">
+      <div>
+        <div class="frame" data-space="meteor">
+          <canvas class="space"></canvas>
+          <div class="hud-score score"><div class="lbl">PUNTI</div><div class="num">001284</div><div class="rec">REC 002040</div></div>
+          <div class="hud-lives" data-plaque="B"></div>
+          <div class="hud-pause"><span class="pausebtn">PAUSA ▸ P</span></div>
+          <div class="fruit" style="left:20cqw;top:30cqw;--fg:rgba(255,80,110,.4)" data-fruit="#ff3d6e"></div>
+          <div class="fruit" style="left:64cqw;top:22cqw;width:10cqw;--fg:rgba(255,160,60,.4)" data-fruit="#ff9f43"></div>
+        </div>
+        <div class="frame-caption">Sfondo: blu notte freddo, stelle nitide, una fascia d'asteroidi lontana in parallasse.</div>
+        <div class="parts">
+          <div class="part"><span class="part-label">Vite · zoom</span><div style="width:100%" data-plaque="B"></div></div>
+          <div class="part"><span class="part-label">Carta menu</span><div class="A-card" data-card="B"></div></div>
+          <div class="part"><span class="part-label">Bottone</span><button class="B-btn">GIOCA ANCORA</button></div>
+        </div>
+      </div>
+      <div class="notes">
+        <h4>Materiali</h4>
+        <div class="chips">
+          <span class="chip"><i style="background:#3a3d44"></i>Ferro meteorico</span>
+          <span class="chip"><i style="background:#f0a64a"></i>Oro fuso</span>
+          <span class="chip"><i style="background:#8fe3ff"></i>Ghiaccio</span>
+          <span class="chip"><i style="background:#070b16"></i>Notte</span>
+        </div>
+        <h4>Tipografia</h4>
+        <ul><li>Numeri e titoli: Chakra Petch</li><li>Testo: Manrope</li></ul>
+        <h4>Idea forte</h4>
+        <ul>
+          <li>Trama di Widmanstätten (le linee incrociate dei meteoriti veri) incisa nel metallo</li>
+          <li>Gemme rotonde che brillano come stelle, castoni a ghiera</li>
+          <li>Angoli tagliati invece che arrotondati</li>
+        </ul>
+        <h4>Rischi</h4>
+        <ul><li>Si allontana dal "fantasy" del titolo attuale; più sci-fi che minerale</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= C ================= -->
+  <section class="dir C" id="C">
+    <div class="dir-head">
+      <div class="dir-letter">C</div>
+      <h2 class="dir-name">Monolite d'ossidiana</h2>
+      <div class="dir-tag">Vetro vulcanico nero, lucido, con filetti d'oro incisi. Elegante, quasi da gioielleria.</div>
+    </div>
+    <div class="dir-body">
+      <div>
+        <div class="frame" data-space="obsidian">
+          <canvas class="space"></canvas>
+          <div class="hud-score score"><div class="lbl">Punti</div><div class="num">1284</div><div class="rec">record 2040</div></div>
+          <div class="hud-lives" data-plaque="C"></div>
+          <div class="hud-pause"><span class="pausebtn">Pausa</span></div>
+          <div class="fruit" style="left:20cqw;top:30cqw;--fg:rgba(255,80,110,.4)" data-fruit="#ff3d6e"></div>
+          <div class="fruit" style="left:64cqw;top:22cqw;width:10cqw;--fg:rgba(255,160,60,.4)" data-fruit="#ff9f43"></div>
+        </div>
+        <div class="frame-caption">Sfondo: nero profondo, nebulosa ambrata appena accennata, pulviscolo dorato.</div>
+        <div class="parts">
+          <div class="part"><span class="part-label">Vite · zoom</span><div style="width:100%" data-plaque="C"></div></div>
+          <div class="part"><span class="part-label">Carta menu</span><div class="A-card" data-card="C"></div></div>
+          <div class="part"><span class="part-label">Bottone</span><button class="C-btn">Gioca ancora</button></div>
+        </div>
+      </div>
+      <div class="notes">
+        <h4>Materiali</h4>
+        <div class="chips">
+          <span class="chip"><i style="background:#0a0a0c"></i>Ossidiana</span>
+          <span class="chip"><i style="background:#e7c27a"></i>Oro</span>
+          <span class="chip"><i style="background:#f6efe0"></i>Avorio</span>
+          <span class="chip"><i style="background:#1a1206"></i>Nebulosa ambra</span>
+        </div>
+        <h4>Tipografia</h4>
+        <ul><li>Titoli: Marcellus SC</li><li>Numeri: Cormorant Garamond</li><li>Testo: Manrope</li></ul>
+        <h4>Idea forte</h4>
+        <ul>
+          <li>Superfici lisce e riflettenti, un solo riflesso diagonale</li>
+          <li>Gemme a taglio smeraldo (a gradini), come in un anello</li>
+          <li>Tutta la cornice in filo d'oro sottile, molto spazio vuoto</li>
+        </ul>
+        <h4>Rischi</h4>
+        <ul><li>Meno "pietra" e più "lusso"; la parte minerale grezza si perde</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= lives gallery ================= -->
+  <section class="dir" id="vite">
+    <div class="dir-head">
+      <div class="dir-letter">✦</div>
+      <h2 class="dir-name">Le vite, da vicino</h2>
+      <div class="dir-tag">Varianti di taglio e incastonatura, indipendenti dalla direzione. Si possono mescolare.</div>
+    </div>
+    <div class="gallery" id="gallery"></div>
+  </section>
+
+  </details>
+
+  <!-- ================= applying the rules ================= -->
+  <section class="discuss">
+    <h2>La stessa logica, ovunque</h2>
+    <div class="qgrid">
+      <div class="q"><h3>Menu · mezze geodi</h3><p>Le tre modalità sono geodi spaccate a metà che galleggiano; il frutto-cristallo riposa nella cavità. Tagliarle le spacca davvero in due, e i frammenti derivano via.</p></div>
+      <div class="q"><h3>Bomba · meteorite</h3><p>Non un'icona, ma un sasso di ferro con crepe incandescenti: è l'unico oggetto che non viene dalla geode, quindi ha un'altra luce (arancio caldo) e si riconosce a colpo d'occhio.</p></div>
+      <div class="q"><h3>Lama · filo di luce</h3><p>La scia del taglio è luce della stella riflessa: bianca e fredda, si colora solo dove attraversa un frutto.</p></div>
+      <div class="q"><h3>Classifica · lastra incisa</h3><p>A fine partita una lastra di basalto più grande sale dalla geode e si ferma davanti alla camera; i nomi sono incisi, i primi tre con una gemma incastonata.</p></div>
+      <div class="q"><h3>Impostazioni · pannello più tecnico</h3><p>Proposta: qui la regola si allenta. È uno strumento di taratura, resta una lastra di pietra liscia ma senza movimento, per poter leggere numeri e cursori comodamente.</p></div>
+      <div class="q"><h3>QR iniziale · inciso nella pietra</h3><p>Il QR viene inciso su un frammento piatto illuminato dal basso, così si legge bene col telefono ma fa parte del mondo.</p></div>
+    </div>
+    <div class="rec-box">
+      <h3>Nota tecnica</h3>
+      <p>Nel gioco vero l'HUD è disegnato su canvas (<code>renderer.ts</code>): il galleggiamento, i rinculi e le gemme che ricadono si fanno lì, con la stessa matematica di questo prototipo. Il canvas usa già Cinzel e Manrope, ma <code>index.html</code> non li carica: oggi i titoli ricadono su Georgia, va sistemato.</p>
+    </div>
+  </section>
+</div>
+
+<script>
+/* ---------------- palette & state ---------------- */
+const TRIOS = {
+  fruit: ['#ff3d6e', '#ff9f43', '#2fe0a0'],   // melagrana, arancia, anguria
+  prism: ['#ff3d6e', '#2fe0a0', '#5b8cff'],   // rubino, smeraldo, zaffiro
+  geode: ['#b48cff', '#6fe3ff', '#ffc95c'],   // ametista, acquamarina, citrino
+  mono:  ['#ff3d6e', '#ff3d6e', '#ff3d6e'],
+};
+let lives = 3;
+const MAX = 3;
+
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+function hexToRgb(h){h=h.replace('#','');return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]}
+function shade(h,amt){const [r,g,b]=hexToRgb(h);const f=c=>Math.round(amt>=0?c+(255-c)*amt:c*(1+amt));return `rgb(${f(r)},${f(g)},${f(b)})`}
+function rgba(h,a){const [r,g,b]=hexToRgb(h);return `rgba(${r},${g},${b},${a})`}
+function pts(arr){return arr.map(p=>p[0].toFixed(2)+','+p[1].toFixed(2)).join(' ')}
+let uid=0;
+function rnd(seed){let s=seed;return()=>{s=(s*16807)%2147483647;return (s-1)/2147483646}}
+
+/* ---------------- gem cuts ---------------- */
+// brilliant (top view): n sides
+function brilliant(cx,cy,r,color,n=8,rot=-Math.PI/2+Math.PI/8){
+  const outer=[],table=[],mid=[];
+  for(let i=0;i<n;i++){
+    const a=rot+i/n*Math.PI*2, am=rot+(i+.5)/n*Math.PI*2;
+    outer.push([cx+Math.cos(a)*r,cy+Math.sin(a)*r]);
+    table.push([cx+Math.cos(am)*r*.52,cy+Math.sin(am)*r*.52]);
+    mid.push([cx+Math.cos(am)*r*.94,cy+Math.sin(am)*r*.94]);
+  }
+  const light=-Math.PI*.75;
+  let s=`<polygon points="${pts(outer)}" fill="${shade(color,-.45)}"/>`;
+  for(let i=0;i<n;i++){
+    const o0=outer[i],o1=outer[(i+1)%n],t0=table[(i-1+n)%n],t1=table[i],m=mid[i];
+    const am=rot+(i+.5)/n*Math.PI*2;
+    const k=Math.cos(am-light);
+    s+=`<polygon points="${pts([o0,m,t1,t0])}" fill="${shade(color,k*.35-.05)}"/>`;
+    s+=`<polygon points="${pts([m,o1,t1])}" fill="${shade(color,k*.22-.2)}"/>`;
+  }
+  const gid='g'+(uid++);
+  s+=`<defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${shade(color,.65)}"/><stop offset=".55" stop-color="${shade(color,.1)}"/><stop offset="1" stop-color="${shade(color,-.3)}"/></linearGradient></defs>`;
+  s+=`<polygon points="${pts(table)}" fill="url(#${gid})"/>`;
+  s+=`<g fill="none" stroke="rgba(255,255,255,.22)" stroke-width="${r*.025}" stroke-linejoin="round">`;
+  for(let i=0;i<n;i++){s+=`<line x1="${outer[i][0]}" y1="${outer[i][1]}" x2="${table[i][0]}" y2="${table[i][1]}"/><line x1="${outer[i][0]}" y1="${outer[i][1]}" x2="${table[(i-1+n)%n][0]}" y2="${table[(i-1+n)%n][1]}"/>`}
+  s+=`<polygon points="${pts(table)}"/></g>`;
+  s+=`<polygon points="${pts(outer)}" fill="none" stroke="${shade(color,.5)}" stroke-width="${r*.04}"/>`;
+  return s;
+}
+// step / emerald cut (top view)
+function stepCut(cx,cy,w,h,color){
+  const ring=(sc)=>{const W=w*sc,H=h*sc,c=Math.min(W,H)*.28;const x=cx-W/2,y=cy-H/2;return [[x+c,y],[x+W-c,y],[x+W,y+c],[x+W,y+H-c],[x+W-c,y+H],[x+c,y+H],[x,y+H-c],[x,y+c]]};
+  const rings=[ring(1),ring(.8),ring(.6),ring(.42)];
+  let s=`<polygon points="${pts(rings[0])}" fill="${shade(color,-.45)}"/>`;
+  const shadesBy=[.35,.2,-.1,-.35,-.45,-.3,0,.25];
+  for(let k=0;k<3;k++){
+    const A=rings[k],B=rings[k+1];
+    for(let i=0;i<8;i++){
+      const j=(i+1)%8;
+      s+=`<polygon points="${pts([A[i],A[j],B[j],B[i]])}" fill="${shade(color,shadesBy[i]*(1-k*.25)+(k-1)*.05)}"/>`;
+    }
+  }
+  const gid='g'+(uid++);
+  s+=`<defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${shade(color,.55)}"/><stop offset="1" stop-color="${shade(color,-.25)}"/></linearGradient></defs>`;
+  s+=`<polygon points="${pts(rings[3])}" fill="url(#${gid})"/>`;
+  s+=`<g fill="none" stroke="rgba(255,255,255,.2)" stroke-width=".6">${rings.map(r=>`<polygon points="${pts(r)}"/>`).join('')}</g>`;
+  return s;
+}
+// raw crystal cluster point (side view) — for geode linings & cards
+function crystalPoint(x,y,w,h,ang,color,alpha=1){
+  const c=Math.cos(ang),sn=Math.sin(ang);
+  const T=(px,py)=>[x+px*c-py*sn,y+px*sn+py*c];
+  const L=[T(-w/2,0),T(-w/2,-h*.72),T(0,-h),T(0,0)];
+  const R=[T(0,0),T(0,-h),T(w/2,-h*.72),T(w/2,0)];
+  return `<g opacity="${alpha}"><polygon points="${pts(L)}" fill="${shade(color,.25)}"/><polygon points="${pts(R)}" fill="${shade(color,-.25)}"/><polyline points="${pts([T(0,0),T(0,-h)])}" stroke="rgba(255,255,255,.35)" stroke-width=".5"/></g>`;
+}
+const SPARK=(x,y,r,d=0)=>`<path class="spark" style="animation-delay:${d}s" d="M${x} ${y-r}L${x+r*.22} ${y-r*.22}L${x+r} ${y}L${x+r*.22} ${y+r*.22}L${x} ${y+r}L${x-r*.22} ${y+r*.22}L${x-r} ${y}L${x-r*.22} ${y-r*.22}Z" fill="#fff"/>`;
+
+function crackPath(cx,cy,r,seed){
+  const R=rnd(seed*97+13);
+  let d=`M${cx-r*.7} ${cy-r*.35}`;
+  let x=cx-r*.7,y=cy-r*.35;
+  for(let i=0;i<5;i++){x+=r*.3;y+=(R()-.35)*r*.45;d+=` L${x.toFixed(1)} ${y.toFixed(1)}`}
+  d+=` M${cx-r*.05} ${cy-r*.1} L${cx+r*.12} ${cy+r*.55} L${cx+r*.02} ${cy+r*.8}`;
+  return `<path d="${d}" fill="none" stroke="rgba(230,235,255,.75)" stroke-width="${r*.05}" stroke-linecap="round" stroke-linejoin="round"/>`;
+}
+
+/* a gem slot = glow + gem + crack + ember */
+function slot(i,cx,cy,r,color,cut){
+  let gem;
+  if(cut==='step') gem=stepCut(cx,cy,r*1.55,r*2,color);
+  else gem=brilliant(cx,cy,r,color,cut==='hex'?6:cut==='round'?10:8,cut==='hex'?-Math.PI/2:undefined);
+  return `<g class="slot" data-i="${i}">
+    <circle class="glow" cx="${cx}" cy="${cy}" r="${r*1.5}" fill="${rgba(color,.55)}" filter="url(#soft-glow)"/>
+    <circle class="ember" cx="${cx}" cy="${cy+r*.25}" r="${r*.35}" fill="${rgba(color,.9)}" filter="url(#soft-glow-s)"/>
+    <g class="gem">${gem}</g>
+    <g class="crack">${crackPath(cx,cy,r,i+1)}</g>
+    ${SPARK(cx-r*.38,cy-r*.42,r*.3,i*.9)}
+  </g>`;
+}
+
+/* ---------------- plaques ---------------- */
+function roughPoly(cx,cy,w,h,seed,jag=.06,n=28){
+  const R=rnd(seed);const p=[];
+  for(let i=0;i<n;i++){
+    const a=i/n*Math.PI*2;
+    // superellipse-ish slab
+    const ex=Math.sign(Math.cos(a))*Math.pow(Math.abs(Math.cos(a)),.45);
+    const ey=Math.sign(Math.sin(a))*Math.pow(Math.abs(Math.sin(a)),.7);
+    const j=1+(R()-.5)*jag*2;
+    p.push([cx+ex*w/2*j,cy+ey*h/2*j]);
+  }
+  return p;
+}
+
+function plaqueA(colors){
+  const W=360,H=112,cx=180,cy=56;
+  const outline=roughPoly(cx,cy,W-12,H-14,5,.05,34);
+  const id='pa'+(uid++);
+  let s=`<svg viewBox="0 0 ${W} ${H}"><defs><clipPath id="${id}"><polygon points="${pts(outline)}"/></clipPath>
+    <radialGradient id="${id}v" cx=".5" cy=".35" r=".75"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".65"/></radialGradient></defs>`;
+  s+=`<polygon points="${pts(outline)}" transform="translate(0,4)" fill="rgba(0,0,0,.6)" filter="url(#soft-glow-s)"/>`;
+  s+=`<g clip-path="url(#${id})"><rect width="${W}" height="${H}" fill="#2a2730"/><rect width="${W}" height="${H}" fill="#000" filter="url(#tex-basalt)" style="mix-blend-mode:screen" opacity=".9"/><rect width="${W}" height="${H}" fill="#1b1622" opacity=".45"/><rect width="${W}" height="${H}" fill="url(#${id}v)"/></g>`;
+  s+=`<polygon points="${pts(outline)}" fill="none" stroke="rgba(230,215,255,.18)" stroke-width="1"/>`;
+  // a hairline crystal vein
+  s+=`<path d="M${cx-150} ${cy+22} Q ${cx-90} ${cy+8} ${cx-62} ${cy+30} T ${cx+40} ${cy+34} T ${cx+150} ${cy+18}" fill="none" stroke="rgba(180,140,255,.35)" stroke-width=".8"/>`;
+  const sp=96;
+  colors.forEach((col,i)=>{
+    const gx=cx+(i-1)*sp, r=21;
+    // socket: dark recess + druzy lining
+    s+=`<circle cx="${gx}" cy="${cy}" r="${r+9}" fill="#0b0a0e"/>`;
+    const R=rnd(i*31+7);
+    for(let k=0;k<26;k++){
+      const a=k/26*Math.PI*2+R()*.1;
+      const px=gx+Math.cos(a)*(r+9),py=cy+Math.sin(a)*(r+9);
+      s+=crystalPoint(px,py,2.4+R()*1.6,6+R()*4,a-Math.PI/2,shade(col,.2),.75);
+    }
+    s+=`<circle cx="${gx}" cy="${cy}" r="${r+9}" fill="none" stroke="rgba(0,0,0,.7)" stroke-width="2"/>`;
+    s+=`<circle cx="${gx}" cy="${cy}" r="${r+10.5}" fill="none" stroke="rgba(230,215,255,.12)" stroke-width="1"/>`;
+    s+=slot(i,gx,cy,r,col,'hex');
+  });
+  return s+'</svg>';
+}
+
+function plaqueB(colors){
+  const W=360,H=104,cx=180,cy=52;
+  const id='pb'+(uid++);
+  const shape=`M${cx-150} ${cy-30} L${cx+150} ${cy-30} L${cx+172} ${cy} L${cx+150} ${cy+30} L${cx-150} ${cy+30} L${cx-172} ${cy} Z`;
+  let s=`<svg viewBox="0 0 ${W} ${H}"><defs><clipPath id="${id}"><path d="${shape}"/></clipPath>
+    <linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".55"/></linearGradient>
+    <pattern id="${id}w" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(28)"><path d="M0 7H14" stroke="rgba(220,225,235,.13)" stroke-width="1.2"/></pattern>
+    <pattern id="${id}w2" width="19" height="19" patternUnits="userSpaceOnUse" patternTransform="rotate(-34)"><path d="M0 9H19" stroke="rgba(0,0,0,.35)" stroke-width="1.6"/></pattern>
+    <pattern id="${id}w3" width="23" height="23" patternUnits="userSpaceOnUse" patternTransform="rotate(88)"><path d="M0 11H23" stroke="rgba(220,225,235,.08)" stroke-width="1"/></pattern></defs>`;
+  s+=`<path d="${shape}" transform="translate(0,4)" fill="rgba(0,0,0,.65)" filter="url(#soft-glow-s)"/>`;
+  s+=`<g clip-path="url(#${id})"><rect width="${W}" height="${H}" fill="#1d1f24"/><rect width="${W}" height="${H}" fill="#000" filter="url(#tex-iron)" style="mix-blend-mode:screen" opacity=".7"/>
+     <rect width="${W}" height="${H}" fill="url(#${id}w)"/><rect width="${W}" height="${H}" fill="url(#${id}w2)"/><rect width="${W}" height="${H}" fill="url(#${id}w3)"/>
+     <rect width="${W}" height="${H}" fill="#fff" filter="url(#tex-pits)" opacity=".0"/>
+     <rect width="${W}" height="${H}" fill="url(#${id}g)"/></g>`;
+  s+=`<path d="${shape}" fill="none" stroke="rgba(255,200,130,.45)" stroke-width="1"/>`;
+  s+=`<path d="M${cx-140} ${cy-24} L${cx+140} ${cy-24}" stroke="rgba(255,255,255,.18)" stroke-width=".8"/>`;
+  // rivets
+  [-160,160].forEach(dx=>{s+=`<circle cx="${cx+dx}" cy="${cy}" r="3" fill="#1a1b1f" stroke="rgba(255,200,130,.6)" stroke-width=".8"/>`});
+  const sp=92;
+  colors.forEach((col,i)=>{
+    const gx=cx+(i-1)*sp,r=19;
+    const bg='bz'+(uid++);
+    s+=`<defs><linearGradient id="${bg}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe7bd"/><stop offset=".5" stop-color="#b9782f"/><stop offset="1" stop-color="#5a3510"/></linearGradient></defs>`;
+    s+=`<circle cx="${gx}" cy="${cy}" r="${r+8}" fill="#0c0d10"/>`;
+    s+=`<circle cx="${gx}" cy="${cy}" r="${r+5}" fill="none" stroke="url(#${bg})" stroke-width="3.2"/>`;
+    // 6 prongs
+    for(let k=0;k<6;k++){const a=k/6*Math.PI*2-Math.PI/2;s+=`<circle cx="${gx+Math.cos(a)*(r+2)}" cy="${cy+Math.sin(a)*(r+2)}" r="2" fill="url(#${bg})"/>`}
+    s+=slot(i,gx,cy,r,col,'round');
+  });
+  return s+'</svg>';
+}
+
+function plaqueC(colors){
+  const W=360,H=108,cx=180,cy=54;
+  const id='pc'+(uid++);
+  const shape=`M${cx-140} ${cy-34} L${cx+140} ${cy-34} L${cx+168} ${cy} L${cx+140} ${cy+34} L${cx-140} ${cy+34} L${cx-168} ${cy} Z`;
+  const inner=`M${cx-133} ${cy-27} L${cx+133} ${cy-27} L${cx+156} ${cy} L${cx+133} ${cy+27} L${cx-133} ${cy+27} L${cx-156} ${cy} Z`;
+  let s=`<svg viewBox="0 0 ${W} ${H}"><defs><clipPath id="${id}"><path d="${shape}"/></clipPath>
+    <linearGradient id="${id}r" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".38" stop-color="#fff" stop-opacity="0"/><stop offset=".44" stop-color="#fff" stop-opacity=".13"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="${id}b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a191f"/><stop offset=".5" stop-color="#060608"/><stop offset="1" stop-color="#0e0d11"/></linearGradient>
+    <linearGradient id="${id}gold" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e7c27a" stop-opacity=".1"/><stop offset=".5" stop-color="#f3dfae"/><stop offset="1" stop-color="#e7c27a" stop-opacity=".1"/></linearGradient></defs>`;
+  // wings
+  [-1,1].forEach(d=>{s+=`<line x1="${cx+d*170}" y1="${cy}" x2="${cx+d*200}" y2="${cy}" stroke="rgba(231,194,122,.5)" stroke-width=".8"/><path d="M${cx+d*186} ${cy-3}L${cx+d*189} ${cy}L${cx+d*186} ${cy+3}L${cx+d*183} ${cy}Z" fill="#e7c27a"/>`});
+  s+=`<path d="${shape}" transform="translate(0,5)" fill="rgba(0,0,0,.8)" filter="url(#soft-glow-s)"/>`;
+  s+=`<g clip-path="url(#${id})"><rect width="${W}" height="${H}" fill="url(#${id}b)"/><rect width="${W}" height="${H}" fill="#fff" filter="url(#tex-obsidian)"/><rect width="${W}" height="${H}" fill="url(#${id}r)"/></g>`;
+  s+=`<path d="${shape}" fill="none" stroke="rgba(231,194,122,.65)" stroke-width="1"/>`;
+  s+=`<path d="${inner}" fill="none" stroke="rgba(231,194,122,.25)" stroke-width=".7"/>`;
+  s+=`<line x1="${cx-120}" y1="${cy-34}" x2="${cx+120}" y2="${cy-34}" stroke="url(#${id}gold)" stroke-width="1.2"/>`;
+  const sp=90;
+  colors.forEach((col,i)=>{
+    const gx=cx+(i-1)*sp,r=17;
+    s+=`<rect x="${gx-r*.95}" y="${cy-r*1.22}" width="${r*1.9}" height="${r*2.44}" rx="2" fill="#020203" stroke="rgba(231,194,122,.55)" stroke-width="1"/>`;
+    s+=`<path d="M${gx} ${cy-r*1.22-6} l3 3 -3 3 -3 -3z M${gx} ${cy+r*1.22+6} l3 -3 -3 -3 -3 3z" fill="rgba(231,194,122,.8)"/>`;
+    s+=slot(i,gx,cy,r,col,'step');
+  });
+  return s+'</svg>';
+}
+
+/* ---------------- menu cards ---------------- */
+function cardA(){
+  const W=200,H=266,cx=100,cy=140;
+  const id='ca'+(uid++);
+  const outer=roughPoly(cx,cy,180,236,17,.05,40);
+  const inner=roughPoly(cx,cy-6,128,170,23,.07,40);
+  let s=`<svg viewBox="0 0 ${W} ${H}" width="100%"><defs><clipPath id="${id}"><polygon points="${pts(outer)}"/></clipPath>
+    <radialGradient id="${id}h" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#5b3fa8"/><stop offset=".7" stop-color="#1d1335"/><stop offset="1" stop-color="#0b0814"/></radialGradient></defs>`;
+  s+=`<g clip-path="url(#${id})"><rect width="${W}" height="${H}" fill="#2a2730"/><rect width="${W}" height="${H}" fill="#000" filter="url(#tex-basalt)" style="mix-blend-mode:screen" opacity=".9"/><rect width="${W}" height="${H}" fill="#140f1c" opacity=".35"/></g>`;
+  s+=`<polygon points="${pts(outer)}" fill="none" stroke="rgba(230,215,255,.2)"/>`;
+  s+=`<polygon points="${pts(inner)}" fill="url(#${id}h)"/>`;
+  // druzy lining
+  const R=rnd(99);
+  const ring=inner;
+  for(let k=0;k<ring.length;k++){
+    const [px,py]=ring[k];const a=Math.atan2(py-(cy-6),px-cx);
+    for(let m=0;m<3;m++){
+      s+=crystalPoint(px-Math.cos(a)*m*4,py-Math.sin(a)*m*4,4+R()*4,10+R()*16-m*3,a-Math.PI/2+(R()-.5)*.5,m===0?'#d9cfff':'#9a7bff',.9-m*.2);
+    }
+  }
+  s+=`<circle cx="${cx}" cy="${cy-6}" r="44" fill="rgba(255,61,110,.35)" filter="url(#soft-glow)"/>`;
+  s+=`<g transform="translate(0,0)">${brilliant(cx,cy-8,30,'#ff3d6e',8)}</g>`;
+  s+=`<text x="${cx}" y="${H-22}" text-anchor="middle" font-family="Cinzel" font-weight="600" font-size="16" letter-spacing="3" fill="#f1eaff">CLASSICA</text>`;
+  return s+'</svg>';
+}
+function cardB(){
+  const W=200,H=266,id='cb'+(uid++);
+  const shape='M14 0H200V252L186 266H0V14Z';
+  let s=`<svg viewBox="0 0 ${W} ${H}" width="100%"><defs><clipPath id="${id}"><path d="${shape}"/></clipPath>
+    <pattern id="${id}w" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><path d="M0 8H16" stroke="rgba(220,225,235,.1)" stroke-width="1.4"/></pattern>
+    <pattern id="${id}w2" width="21" height="21" patternUnits="userSpaceOnUse" patternTransform="rotate(-32)"><path d="M0 10H21" stroke="rgba(0,0,0,.35)" stroke-width="1.6"/></pattern>
+    <radialGradient id="${id}c" cx=".5" cy=".42" r=".5"><stop offset="0" stop-color="#ffb35c" stop-opacity=".45"/><stop offset="1" stop-color="#ffb35c" stop-opacity="0"/></radialGradient></defs>`;
+  s+=`<g clip-path="url(#${id})"><rect width="${W}" height="${H}" fill="#1a1c21"/><rect width="${W}" height="${H}" fill="#000" filter="url(#tex-iron)" style="mix-blend-mode:screen" opacity=".55"/><rect width="${W}" height="${H}" fill="url(#${id}w)"/><rect width="${W}" height="${H}" fill="url(#${id}w2)"/><rect width="${W}" height="${H}" fill="url(#${id}c)"/></g>`;
+  s+=`<path d="${shape}" fill="none" stroke="rgba(255,200,130,.5)"/>`;
+  s+=`<circle cx="100" cy="112" r="56" fill="none" stroke="rgba(255,200,130,.35)" stroke-dasharray="2 5"/>`;
+  s+=`<circle cx="100" cy="112" r="40" fill="rgba(255,61,110,.35)" filter="url(#soft-glow)"/>`;
+  s+=brilliant(100,112,32,'#ff3d6e',10);
+  s+=`<text x="100" y="214" text-anchor="middle" font-family="Chakra Petch" font-weight="600" font-size="17" letter-spacing="4" fill="#ffe2b0">CLASSICA</text>`;
+  s+=`<text x="100" y="236" text-anchor="middle" font-family="Chakra Petch" font-size="9.5" letter-spacing="2.5" fill="rgba(200,205,220,.6)">3 VITE · EVITA BOMBE</text>`;
+  return s+'</svg>';
+}
+function cardC(){
+  const W=200,H=266,id='cc'+(uid++);
+  const shape='M100 0L200 40V266H0V40Z';
+  let s=`<svg viewBox="0 0 ${W} ${H}" width="100%"><defs><clipPath id="${id}"><path d="${shape}"/></clipPath>
+    <linearGradient id="${id}b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1c1b21"/><stop offset=".5" stop-color="#050506"/><stop offset="1" stop-color="#121115"/></linearGradient>
+    <linearGradient id="${id}r" x1="0" y1="0" x2="1" y2="1"><stop offset=".3" stop-color="#fff" stop-opacity="0"/><stop offset=".37" stop-color="#fff" stop-opacity=".12"/><stop offset=".44" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>`;
+  s+=`<g clip-path="url(#${id})"><rect width="${W}" height="${H}" fill="url(#${id}b)"/><rect width="${W}" height="${H}" fill="#fff" filter="url(#tex-obsidian)"/><rect width="${W}" height="${H}" fill="url(#${id}r)"/></g>`;
+  s+=`<path d="${shape}" fill="none" stroke="rgba(231,194,122,.7)"/>`;
+  s+=`<path d="M100 10L190 46V256H10V46Z" fill="none" stroke="rgba(231,194,122,.22)"/>`;
+  s+=`<circle cx="100" cy="120" r="38" fill="rgba(255,61,110,.3)" filter="url(#soft-glow)"/>`;
+  s+=stepCut(100,120,52,68,'#ff3d6e');
+  s+=`<line x1="50" y1="186" x2="150" y2="186" stroke="rgba(231,194,122,.4)" stroke-width=".7"/><path d="M100 182l4 4-4 4-4-4z" fill="#e7c27a"/>`;
+  s+=`<text x="100" y="216" text-anchor="middle" font-family="Marcellus SC" font-size="18" letter-spacing="5" fill="#f3dfae">Classica</text>`;
+  s+=`<text x="100" y="238" text-anchor="middle" font-family="Cormorant Garamond" font-style="italic" font-size="12.5" fill="rgba(220,210,190,.6)">tre vite, nessuna bomba</text>`;
+  return s+'</svg>';
+}
+
+/* ---------------- floating fruits (stand-ins for the 3D models) ---------------- */
+function fruitSVG(color){
+  return `<svg viewBox="0 0 100 100" width="100%">${brilliant(50,50,44,color,10,-Math.PI/2)}</svg>`;
+}
+
+/* ---------------- lives gallery ---------------- */
+const GALLERY=[
+  {t:'Druse nella pietra',d:'Castone scavato nel basalto, bordo foderato di microcristalli dello stesso colore della gemma. (Direzione A)',f:(c)=>plaqueA(c)},
+  {t:'Ghiera a griffe',d:'Metallo meteorico, gemme rotonde tenute da 6 griffe dorate: legge come "gioiello caduto dal cielo". (Direzione B)',f:(c)=>plaqueB(c)},
+  {t:'Taglio a gradini',d:'Smeraldi rettangolari incassati nell\'ossidiana con filo d\'oro: il più sobrio ed elegante. (Direzione C)',f:(c)=>plaqueC(c)},
+  {t:'Frammenti di frutto',d:'Ogni vita è un cristallo grezzo che sporge dalla roccia, come una punta di quarzo: si spezza quando perdi.',f:(c)=>crystalPlaque(c)},
+];
+function crystalPlaque(colors){
+  const W=360,H=112,cx=180,cy=70;
+  const outline=roughPoly(cx,cy+6,330,70,41,.06,36);
+  const id='pd'+(uid++);
+  let s=`<svg viewBox="0 0 ${W} ${H}"><defs><clipPath id="${id}"><polygon points="${pts(outline)}"/></clipPath></defs>`;
+  s+=`<g clip-path="url(#${id})"><rect width="${W}" height="${H}" fill="#2a2730"/><rect width="${W}" height="${H}" fill="#000" filter="url(#tex-basalt)" style="mix-blend-mode:screen" opacity=".9"/><rect width="${W}" height="${H}" fill="#140f1c" opacity=".4"/></g>`;
+  s+=`<polygon points="${pts(outline)}" fill="none" stroke="rgba(230,215,255,.18)"/>`;
+  colors.forEach((col,i)=>{
+    const gx=cx+(i-1)*96;
+    s+=`<g class="slot" data-i="${i}"><ellipse class="glow" cx="${gx}" cy="${cy-18}" rx="26" ry="34" fill="${rgba(col,.5)}" filter="url(#soft-glow)"/>
+      <g class="gem">${crystalPoint(gx-12,cy+4,12,40,-.3,col)}${crystalPoint(gx+11,cy+6,11,34,.32,col)}${crystalPoint(gx,cy+8,17,58,0,col)}</g>
+      <g class="crack"><path d="M${gx-5} ${cy-36} L${gx+3} ${cy-22} L${gx-3} ${cy-12} L${gx+4} ${cy}" stroke="rgba(230,235,255,.8)" stroke-width="1.2" fill="none"/></g>
+      <ellipse class="ember" cx="${gx}" cy="${cy}" rx="8" ry="5" fill="${rgba(col,.9)}" filter="url(#soft-glow-s)"/>
+      ${SPARK(gx-4,cy-40,6,i*.8)}</g>`;
+  });
+  return s+'</svg>';
+}
+
+/* ---------------- render ---------------- */
+function render(){
+  const trio=TRIOS[document.body.dataset.trio];
+  document.querySelectorAll('[data-plaque]').forEach(el=>{
+    const k=el.dataset.plaque;
+    el.innerHTML=k==='A'?plaqueA(trio):k==='B'?plaqueB(trio):plaqueC(trio);
+  });
+  document.getElementById('gallery').innerHTML=GALLERY.map(g=>`<div class="gcard">${g.f(trio)}<h5>${g.t}</h5><p>${g.d}</p></div>`).join('');
+  document.querySelectorAll('[data-card]').forEach(el=>{
+    const k=el.dataset.card; el.innerHTML=k==='A'?cardA():k==='B'?cardB():cardC();
+  });
+  document.querySelectorAll('[data-fruit]').forEach(el=>{el.innerHTML=fruitSVG(el.dataset.fruit)});
+  applyLives(false);
+}
+
+function applyLives(animate){
+  document.querySelectorAll('svg').forEach(svg=>{
+    const slots=svg.querySelectorAll('.slot');
+    if(!slots.length) return;
+    slots.forEach(sl=>{
+      const i=+sl.dataset.i;
+      const wasLost=sl.classList.contains('lost');
+      const lost=i>=lives;
+      sl.classList.toggle('lost',lost);
+      sl.classList.toggle('last',!lost&&lives===1);
+      if(animate&&lost&&!wasLost) burst(svg,sl);
+    });
+  });
+}
+
+function burst(svg,sl){
+  const bb=sl.querySelector('.gem').getBBox();
+  const cx=bb.x+bb.width/2,cy=bb.y+bb.height/2,r=Math.max(bb.width,bb.height)/2;
+  const col=getComputedStyle(sl.querySelector('.glow')).fill;
+  const ns='http://www.w3.org/2000/svg';
+  const g=document.createElementNS(ns,'g');
+  const fl=document.createElementNS(ns,'circle');
+  fl.setAttribute('cx',cx);fl.setAttribute('cy',cy);fl.setAttribute('r',r);fl.setAttribute('fill','#fff');fl.setAttribute('class','flash');
+  g.appendChild(fl);
+  const off=document.body.dataset.off;
+  const n=off==='empty'?14:9;
+  for(let k=0;k<n;k++){
+    const a=k/n*Math.PI*2+Math.random()*.4;
+    const d=r*(1.6+Math.random()*1.8);
+    const p=document.createElementNS(ns,'polygon');
+    const sz=r*(.12+Math.random()*.16);
+    p.setAttribute('points',`${cx},${cy-sz} ${cx+sz*.7},${cy+sz*.6} ${cx-sz*.7},${cy+sz*.5}`);
+    p.setAttribute('fill',k%3===0?'#ffffff':col);
+    p.setAttribute('class','shard');
+    p.style.setProperty('--dx',(Math.cos(a)*d)+'px');
+    p.style.setProperty('--dy',(Math.sin(a)*d+r*.8)+'px');
+    p.style.setProperty('--rot',(Math.random()*500-250)+'deg');
+    g.appendChild(p);
+  }
+  svg.appendChild(g);
+  setTimeout(()=>g.remove(),900);
+}
+
+/* ---------------- space backgrounds ---------------- */
+const SPACES={
+  geode:{base:['#130f1f','#07060c'],neb:[[150,100,255,.16,.25,.35],[70,40,140,.18,.75,.7],[255,90,140,.06,.6,.2]],star:[230,220,255],dust:true,rocks:'#2a2533'},
+  meteor:{base:['#0b1224','#03050b'],neb:[[60,110,220,.12,.3,.4],[40,200,230,.06,.7,.85]],star:[220,235,255],belt:true,rocks:'#2b2e35'},
+  obsidian:{base:['#120d06','#020203'],neb:[[230,170,90,.08,.7,.3],[140,90,40,.07,.25,.8]],star:[255,235,200],gold:true},
+};
+function paintSpace(cv){
+  const frame=cv.parentElement,cfg=SPACES[frame.dataset.space];
+  const dpr=Math.min(2,window.devicePixelRatio||1);
+  const w=frame.clientWidth,h=frame.clientHeight;
+  cv.width=w*dpr;cv.height=h*dpr;
+  const g=cv.getContext('2d');g.scale(dpr,dpr);
+  const bg=g.createRadialGradient(w*.5,h*.4,0,w*.5,h*.5,Math.max(w,h)*.8);
+  bg.addColorStop(0,cfg.base[0]);bg.addColorStop(1,cfg.base[1]);
+  g.fillStyle=bg;g.fillRect(0,0,w,h);
+  g.globalCompositeOperation='lighter';
+  for(const [r,gg,b,a,x,y] of cfg.neb){
+    const rg=g.createRadialGradient(x*w,y*h,0,x*w,y*h,w*.5);
+    rg.addColorStop(0,`rgba(${r},${gg},${b},${a})`);rg.addColorStop(1,`rgba(${r},${gg},${b},0)`);
+    g.fillStyle=rg;g.fillRect(0,0,w,h);
+  }
+  const R=rnd(frame.dataset.space.length*1000+7);
+  const [sr,sg,sb]=cfg.star;
+  for(let i=0;i<w*h/900;i++){
+    const x=R()*w,y=R()*h,s=R()<.04?1.6:R()*.9+.2,a=R()*.7+.15;
+    g.fillStyle=`rgba(${sr},${sg},${sb},${a})`;g.fillRect(x,y,s,s);
+  }
+  if(cfg.belt){
+    for(let i=0;i<260;i++){const t=R();const x=t*w,y=h*.78-Math.sin(t*Math.PI)*h*.16+(R()-.5)*h*.06;g.fillStyle=`rgba(190,200,220,${R()*.35})`;g.fillRect(x,y,R()*1.6+.3,R()*1.6+.3)}
+  }
+  if(cfg.gold){
+    for(let i=0;i<160;i++){const x=R()*w,y=R()*h;const rg=g.createRadialGradient(x,y,0,x,y,3);rg.addColorStop(0,`rgba(255,210,140,${R()*.5})`);rg.addColorStop(1,'rgba(255,210,140,0)');g.fillStyle=rg;g.fillRect(x-3,y-3,6,6)}
+  }
+  if(cfg.dust){
+    for(let i=0;i<120;i++){const x=R()*w,y=R()*h;g.fillStyle=`rgba(190,160,255,${R()*.35})`;g.fillRect(x,y,1.2,1.2)}
+  }
+  g.globalCompositeOperation='source-over';
+  if(cfg.rocks){
+    // a few silhouetted drifting rock shards
+    for(let i=0;i<5;i++){
+      const x=R()*w,y=h*(.45+R()*.5),s=w*(.012+R()*.03);
+      g.save();g.translate(x,y);g.rotate(R()*6);
+      g.beginPath();const n=6+Math.floor(R()*3);
+      for(let k=0;k<n;k++){const a=k/n*Math.PI*2;const rr=s*(.6+R()*.5);k?g.lineTo(Math.cos(a)*rr,Math.sin(a)*rr):g.moveTo(Math.cos(a)*rr,Math.sin(a)*rr)}
+      g.closePath();g.fillStyle=cfg.rocks;g.globalAlpha=.55;g.fill();
+      g.strokeStyle='rgba(255,255,255,.12)';g.lineWidth=.8;g.stroke();g.restore();
+    }
+  }
+  // vignette
+  const vg=g.createRadialGradient(w/2,h/2,Math.min(w,h)*.35,w/2,h/2,Math.max(w,h)*.75);
+  vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,0,0,.6)');
+  g.fillStyle=vg;g.fillRect(0,0,w,h);
+}
+function paintAll(){document.querySelectorAll('canvas.space').forEach(paintSpace)}
+
+/* ---------------- controls ---------------- */
+function seg(id,key){
+  const el=document.getElementById(id);
+  el.addEventListener('click',e=>{
+    const b=e.target.closest('button');if(!b)return;
+    el.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+    document.body.dataset[key]=b.dataset.v;
+    if(key==='trio') render();
+  });
+}
+seg('trioSeg','trio');seg('offSeg','off');
+document.getElementById('lose').onclick=()=>{if(lives>0){lives--;applyLives(true)}};
+document.getElementById('restore').onclick=()=>{lives=MAX;applyLives(false)};
+window.addEventListener('keydown',e=>{if(e.key==='-'||e.key==='x'){document.getElementById('lose').click()}if(e.key==='r'){document.getElementById('restore').click()}});
+
+render();
+document.fonts?.ready.then(()=>{render();paintAll()});
+paintAll();
+let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(paintAll,120)});
+</script>
+
+<script>
+/* =====================================================================
+   WORLD PROTOTYPE — Geode alla deriva
+   Two lights everywhere: cold key star (top-left) + violet geode glow (below).
+   ===================================================================== */
+(() => {
+const PRISM = ['#ff3d6e', '#2fe0a0', '#5b8cff'];
+const FRUITS = ['#ff3d6e', '#ff9f43', '#2fe0a0', '#ffc95c', '#b48cff'];
+const KEY = '#dfe8ff', FILL = '#7b5cff';
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const MOTION = reduce ? 0 : 1;
+
+const stage = document.getElementById('stage');
+const bgC = document.getElementById('worldBg'), fxC = document.getElementById('worldFx');
+const bg = bgC.getContext('2d'), fx = fxC.getContext('2d');
+const fruitLayer = document.getElementById('fruitLayer');
+let W = 0, H = 0, S = 1, DPR = 1;
+
+/* ---------------- rock bodies (SVG) ---------------- */
+function rockSVG(o) {
+  const id = 'rk' + (uid++);
+  const top = roughPoly(o.cx, o.cy, o.w, o.h, o.seed, o.jag ?? .05, o.n ?? 32);
+  const t = o.thick;
+  const side = top.map(([x, y]) => [x, y + t]);
+  let s = `<svg viewBox="0 0 ${o.vw} ${o.vh}"><defs>
+    <clipPath id="${id}c"><polygon points="${pts(top)}"/></clipPath>
+    <linearGradient id="${id}s" gradientUnits="userSpaceOnUse" x1="0" y1="${o.cy}" x2="0" y2="${o.cy + o.h / 2 + t}"><stop offset="0" stop-color="#0c0a11"/><stop offset=".6" stop-color="#191322"/><stop offset="1" stop-color="#3a2a80"/></linearGradient>
+    <linearGradient id="${id}k" gradientUnits="userSpaceOnUse" x1="${o.cx - o.w / 2}" y1="${o.cy - o.h / 2}" x2="${o.cx + o.w * .15}" y2="${o.cy + o.h / 2}"><stop offset="0" stop-color="${KEY}" stop-opacity=".6"/><stop offset=".45" stop-color="${KEY}" stop-opacity=".07"/><stop offset="1" stop-color="${KEY}" stop-opacity="0"/></linearGradient>
+    <radialGradient id="${id}v" cx=".3" cy=".15" r="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".62"/></radialGradient>
+    <linearGradient id="${id}u" x1="0" y1="0" x2="0" y2="1"><stop offset=".55" stop-color="${FILL}" stop-opacity="0"/><stop offset="1" stop-color="${FILL}" stop-opacity=".16"/></linearGradient>
+  </defs>`;
+  s += `<g fill="url(#${id}s)" stroke="url(#${id}s)" stroke-width=".6">`;
+  for (let i = 0; i < top.length; i++) {
+    const j = (i + 1) % top.length;
+    s += `<polygon points="${pts([top[i], top[j], side[j], side[i]])}"/>`;
+  }
+  s += `</g><polygon points="${pts(side)}" fill="none" stroke="rgba(150,115,255,.3)" stroke-width="1"/>`;
+  s += `<g clip-path="url(#${id}c)"><rect width="${o.vw}" height="${o.vh}" fill="#1a171f"/><rect width="${o.vw}" height="${o.vh}" fill="#000" filter="url(#tex-basalt)" style="mix-blend-mode:screen" opacity=".42"/><rect width="${o.vw}" height="${o.vh}" fill="url(#${id}v)"/><rect width="${o.vw}" height="${o.vh}" fill="url(#${id}u)"/>${o.vein || ''}</g>`;
+  s += `<polygon points="${pts(top)}" fill="none" stroke="url(#${id}k)" stroke-width="1.3"/>`;
+  return s + (o.inner || '') + '</svg>';
+}
+
+// carved text: lit lower-right lip, dark cavity, optional crystal-light fill
+function engrave(x, y, txt, size, font, ls, lit, cls = '') {
+  const a = `x="${x}" y="${y}" text-anchor="middle" font-family="${font}" font-size="${size}" letter-spacing="${ls}" font-weight="600"`;
+  let s = `<text class="${cls}" ${a} fill="rgba(220,230,255,.3)" transform="translate(.7 .9)">${txt}</text>`;
+  s += `<text class="${cls}" ${a} fill="#08070b">${txt}</text>`;
+  if (lit) s += `<text class="${cls} lit" ${a} fill="url(#quartzLit)" style="filter:drop-shadow(0 0 3px rgba(170,140,255,.7))">${txt}</text>`;
+  return s;
+}
+
+// lives rock
+const LV = { vw: 400, vh: 150, cx: 200, cy: 62, r: 22, sp: 104 };
+function livesInner() {
+  let s = `<defs><radialGradient id="recess" cx=".62" cy=".7" r=".7"><stop offset="0" stop-color="#1c1724"/><stop offset="1" stop-color="#040306"/></radialGradient></defs>`;
+  PRISM.forEach((col, i) => {
+    const gx = LV.cx + (i - 1) * LV.sp, cy = LV.cy, r = LV.r;
+    s += `<circle cx="${gx}" cy="${cy}" r="${r + 9}" fill="url(#recess)"/>`;
+    const R = rnd(i * 31 + 7);
+    for (let k = 0; k < 24; k++) {
+      const a = k / 24 * Math.PI * 2 + R() * .1;
+      s += crystalPoint(gx + Math.cos(a) * (r + 9), cy + Math.sin(a) * (r + 9), 2.4 + R() * 1.6, 5 + R() * 4, a - Math.PI / 2, shade(col, .1), .5);
+    }
+    s += `<circle cx="${gx}" cy="${cy}" r="${r + 9.5}" fill="none" stroke="rgba(0,0,0,.75)" stroke-width="2"/>`;
+    // lit lower-right lip of the carved hole (key light from top-left)
+    s += `<path d="M${gx + (r + 11) * Math.cos(-.3)} ${cy + (r + 11) * Math.sin(-.3)} A${r + 11} ${r + 11} 0 0 1 ${gx + (r + 11) * Math.cos(2.2)} ${cy + (r + 11) * Math.sin(2.2)}" fill="none" stroke="rgba(223,232,255,.16)" stroke-width="1"/>`;
+    s += `<circle class="sockglow" data-i="${i}" cx="${gx}" cy="${cy}" r="${r + 4}" fill="${col}" opacity="0" filter="url(#soft-glow)"/>`;
+    s += `<g class="wgem" data-i="${i}"><circle class="wglow" cx="${gx}" cy="${cy}" r="${r * 1.45}" fill="${rgba(col, .5)}" filter="url(#soft-glow)"/>${brilliant(gx, cy, r, col, 6, -Math.PI / 2)}${SPARK(gx - r * .38, cy - r * .42, r * .3, i * .9)}</g>`;
+  });
+  return s;
+}
+const vein = (cx, cy) => `<path d="M${cx - 160} ${cy + 26} Q ${cx - 95} ${cy + 10} ${cx - 60} ${cy + 32} T ${cx + 45} ${cy + 34} T ${cx + 160} ${cy + 20}" fill="none" stroke="rgba(170,135,255,.28)" stroke-width=".8"/>`;
+
+document.getElementById('bLives').innerHTML = rockSVG({ vw: LV.vw, vh: LV.vh, cx: LV.cx, cy: LV.cy, w: 372, h: 98, thick: 16, seed: 5, vein: vein(LV.cx, LV.cy), inner: livesInner() });
+
+const SC = { vw: 240, vh: 130, cx: 120, cy: 56, w: 222, h: 92, thick: 13 };
+function scoreInner() {
+  return `<defs><linearGradient id="quartzLit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#e4d8ff"/><stop offset="1" stop-color="#9b7cff"/></linearGradient></defs>`
+    + engrave(SC.cx, 34, 'PUNTI', 12, 'Manrope', 4.5, false)
+    + `<g id="scoreNum">${engrave(SC.cx, 80, '0', 46, 'Cinzel', 1.5, true, 'sn')}</g>`
+    + engrave(SC.cx, 98, 'RECORD 2040', 9.5, 'Manrope', 2.4, false);
+}
+document.getElementById('bScore').innerHTML = rockSVG({ ...SC, seed: 12, jag: .06, inner: scoreInner() });
+
+document.getElementById('bPause').innerHTML = rockSVG({ vw: 90, vh: 84, cx: 45, cy: 36, w: 76, h: 56, thick: 9, seed: 31, jag: .08, n: 22,
+  inner: `<g><rect x="35.7" y="27.8" width="5" height="17" rx="1" fill="rgba(220,230,255,.16)"/><rect x="48.7" y="27.8" width="5" height="17" rx="1" fill="rgba(220,230,255,.16)"/><rect x="35" y="27" width="5" height="17" rx="1" fill="#08070b"/><rect x="48" y="27" width="5" height="17" rx="1" fill="#08070b"/></g>` });
+
+const scoreNum = document.getElementById('scoreNum');
+const sockGlows = [...document.querySelectorAll('#bLives .sockglow')];
+const gemEls = [...document.querySelectorAll('#bLives .wgem')];
+const gemGlows = gemEls.map(g => g.querySelector('.wglow'));
+
+/* ---------------- floating bodies ---------------- */
+const mk = (id, o) => ({ el: document.getElementById(id), dy: 0, vy: 0, dx: 0, vx: 0, dr: 0, vr: 0, ...o });
+const bodies = {
+  lives: mk('bLives', { ay: 3, ax: 1.3, ar: .35, Ty: 7.3, Tx: 9.7, Tr: 8.3, ph: 0, par: 7 }),
+  score: mk('bScore', { ay: 2.4, ax: 1.1, ar: .5, Ty: 6.1, Tx: 8.3, Tr: 6.9, ph: 2.1, par: 6 }),
+  pause: mk('bPause', { ay: 1.8, ax: .9, ar: .9, Ty: 5.3, Tx: 7.1, Tr: 5.9, ph: 4.4, par: 5 }),
+};
+function kick(b, vx, vy, vr) { b.vx += vx * S; b.vy += vy * S; b.vr += vr; }
+function stepBody(b, t, dt, parX, parY) {
+  const k = 55, c = 6.5;
+  b.vx += (-k * b.dx - c * b.vx) * dt; b.dx += b.vx * dt;
+  b.vy += (-k * b.dy - c * b.vy) * dt; b.dy += b.vy * dt;
+  b.vr += (-48 * b.dr - 5.5 * b.vr) * dt; b.dr += b.vr * dt;
+  const T = Math.PI * 2, m = MOTION;
+  const x = m * (b.ax * S * Math.sin(T * t / b.Tx + b.ph) - parX * b.par * S) + b.dx;
+  const y = m * (b.ay * S * (Math.sin(T * t / b.Ty + b.ph) + .35 * Math.sin(T * t / (b.Ty * .43) + b.ph * 2)) - parY * b.par * .6 * S) + b.dy;
+  const r = m * b.ar * Math.sin(T * t / b.Tr + b.ph) + b.dr;
+  b.el.style.transform = `translate(${x.toFixed(2)}px,${y.toFixed(2)}px) rotate(${r.toFixed(3)}deg)`;
+}
+
+/* ---------------- lives & gems ---------------- */
+let lives = 3;
+const gems = PRISM.map(() => ({ mode: 'set', t: 0, x: 0, y: 0, vx: 0, vy: 0, rot: 0, vr: 0, sc: 1, op: 1 }));
+const sock = [0, 0, 0];
+function svgScale() { return bodies.lives.el.getBoundingClientRect().width / LV.vw; }
+
+function loseLife() {
+  if (lives <= 0) return;
+  const i = --lives, g = gems[i];
+  Object.assign(g, { mode: 'eject', t: 0, x: 0, y: 0, vx: (i - 1) * 55 + (Math.random() - .5) * 60, vy: -240, rot: 0, vr: (Math.random() - .5) * 720 });
+  sock[i] = 1;
+  // the gem pops up/out → the rock recoils the opposite way, torque from off-centre sockets
+  kick(bodies.lives, -(i - 1) * 8, 95, -(i - 1) * 22 + (i === 1 ? (Math.random() - .5) * 10 : 0));
+}
+function newGame() {
+  const below = (stage.getBoundingClientRect().bottom - bodies.lives.el.getBoundingClientRect().top) / svgScale() + 40;
+  gems.forEach((g, i) => {
+    if (g.mode === 'set') return;
+    Object.assign(g, { mode: 'rise', t: -(2 - i) * .14 - .05, y0: below, x0: (i - 1) * -30 });
+  });
+  lives = 3;
+  score = 0; setScore(0);
+}
+const easeOutBack = p => { const c1 = 1.5, c3 = c1 + 1; return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2); };
+
+function stepGems(t, dt) {
+  gems.forEach((g, i) => {
+    const el = gemEls[i], gx = LV.cx + (i - 1) * LV.sp, gy = LV.cy;
+    if (g.mode === 'eject') {
+      g.t += dt;
+      g.vy += 760 * dt;             // pulled back down toward the geode
+      g.x += g.vx * dt; g.y += g.vy * dt; g.rot += g.vr * dt;
+      g.sc = g.t < .18 ? 1 + g.t * 1.4 : Math.max(.22, 1.25 - (g.t - .18) * .62);  // toward camera, then away into the depth
+      g.op = g.t < .8 ? 1 : Math.max(0, 1 - (g.t - .8) / .7);
+      if (g.op <= 0) g.mode = 'gone';
+    } else if (g.mode === 'gone') {
+      g.op = 0;
+    } else if (g.mode === 'rise') {
+      g.t += dt;
+      const p = Math.max(0, Math.min(1, g.t / .8));
+      g.y = g.y0 * (1 - easeOutBack(p)); g.x = g.x0 * (1 - p);
+      g.sc = .45 + .55 * p; g.op = Math.min(1, p * 3); g.rot = (1 - p) * 180;
+      if (g.t > 0 && p >= 1) {
+        Object.assign(g, { mode: 'set', x: 0, y: 0, rot: 0, sc: 1, op: 1 });
+        sock[i] = .7;
+        kick(bodies.lives, 0, -45, (i - 1) * 9);   // snapping in from below nudges the rock up
+      }
+    }
+    el.setAttribute('transform', `translate(${(gx + g.x).toFixed(2)} ${(gy + g.y).toFixed(2)}) rotate(${g.rot.toFixed(1)}) scale(${g.sc.toFixed(3)}) translate(${-gx} ${-gy})`);
+    el.setAttribute('opacity', g.op.toFixed(3));
+    // heartbeat of the last remaining gem
+    const last = lives === 1 && g.mode === 'set' && i === 0;
+    gemGlows[i].setAttribute('opacity', last ? (.6 + .4 * Math.sin(t * 5.6)).toFixed(3) : '1');
+    sock[i] = Math.max(0, sock[i] - dt * 1.3);
+    sockGlows[i].setAttribute('opacity', (sock[i] * .85).toFixed(3));
+  });
+}
+
+/* ---------------- score ---------------- */
+let score = 0, scoreGlow = 0;
+function setScore(v) {
+  scoreNum.querySelectorAll('text').forEach(n => n.textContent = String(v));
+}
+function addScore(n, fromX, fromY) {
+  score += n; setScore(score); scoreGlow = 1;
+  const r = bodies.score.el.getBoundingClientRect(), st = stage.getBoundingClientRect();
+  const dx = (r.left + r.width / 2 - st.left) - fromX, dy = (r.top + r.height / 2 - st.top) - fromY;
+  const d = Math.hypot(dx, dy) || 1;
+  kick(bodies.score, dx / d * 14, dy / d * 14, (Math.random() - .5) * 6);   // light arrives with a little momentum
+}
+
+/* ---------------- fruits (thrown up by the geode, pulled back down) ---------------- */
+const fruits = [];
+let spawnT = .6;
+function spawnFruit() {
+  const r = W * .042;
+  const x = W * (.22 + Math.random() * .56);
+  const g = H * 1.15;
+  const rise = H * (.55 + Math.random() * .22);
+  const el = document.createElement('div');
+  el.className = 'wfruit';
+  const col = FRUITS[Math.floor(Math.random() * FRUITS.length)];
+  el.style.width = (r * 2) + 'px';
+  el.style.filter = `drop-shadow(0 0 ${r * .5}px ${rgba(col, .45)})`;
+  el.innerHTML = `<svg viewBox="0 0 100 100">${brilliant(50, 50, 46, col, 10, -Math.PI / 2)}</svg>`;
+  fruitLayer.appendChild(el);
+  fruits.push({ el, col, r, x, y: H + r, vx: (W / 2 - x) * .22 + (Math.random() - .5) * 60 * S, vy: -Math.sqrt(2 * g * rise), g, rot: 0, vr: (Math.random() - .5) * 140 });
+}
+function stepFruits(dt) {
+  spawnT -= dt;
+  if (spawnT <= 0 && fruits.length < 3) { spawnFruit(); spawnT = 1.1 + Math.random() * .9; }
+  for (let k = fruits.length - 1; k >= 0; k--) {
+    const f = fruits[k];
+    f.vy += f.g * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.rot += f.vr * dt;
+    f.el.style.transform = `translate(${f.x - f.r}px,${f.y - f.r}px) rotate(${f.rot}deg)`;
+    if (f.y > H + f.r * 2 && f.vy > 0) { f.el.remove(); fruits.splice(k, 1); }
+  }
+}
+
+/* ---------------- fx: shards, motes of light, blade ---------------- */
+const shards = [], motes = [], trail = [];
+function slice(f, dirX, dirY) {
+  f.el.remove(); fruits.splice(fruits.indexOf(f), 1);
+  for (let k = 0; k < 16; k++) {
+    const a = Math.random() * Math.PI * 2, sp = (80 + Math.random() * 260) * S;
+    shards.push({ x: f.x, y: f.y, vx: Math.cos(a) * sp + dirX * 120 * S, vy: Math.sin(a) * sp + dirY * 120 * S - 60 * S, rot: Math.random() * 6, vr: (Math.random() - .5) * 14, s: f.r * (.12 + Math.random() * .2), col: k % 4 === 0 ? '#ffffff' : f.col, life: 0, max: .7 + Math.random() * .5, g: f.g });
+  }
+  shards.push({ ring: true, x: f.x, y: f.y, r0: f.r, life: 0, max: .45, col: f.col });
+  const sr = bodies.score.el.getBoundingClientRect(), st = stage.getBoundingClientRect();
+  const tx = sr.left + sr.width * .5 - st.left, ty = sr.top + sr.height * .58 - st.top;
+  for (let k = 0; k < 5; k++) {
+    motes.push({ x0: f.x, y0: f.y, tx, ty, cx: (f.x + tx) / 2 + (Math.random() - .5) * W * .2, cy: Math.min(f.y, ty) - H * (.05 + Math.random() * .15), t: -k * .06, dur: .65 + Math.random() * .25, col: f.col, pts: 2 });
+  }
+}
+function stepFx(dt) {
+  for (let k = shards.length - 1; k >= 0; k--) {
+    const p = shards[k]; p.life += dt;
+    if (p.life > p.max) { shards.splice(k, 1); continue; }
+    if (!p.ring) { p.vy += p.g * .6 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt; }
+  }
+  for (let k = motes.length - 1; k >= 0; k--) {
+    const m = motes[k]; m.t += dt;
+    if (m.t >= m.dur) { addScore(m.pts, m.x0, m.y0); motes.splice(k, 1); }
+  }
+  const now = performance.now();
+  while (trail.length && now - trail[0].t > 140) trail.shift();
+  scoreGlow = Math.max(0, scoreGlow - dt * 1.6);
+}
+function drawFx(t) {
+  fx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  fx.clearRect(0, 0, W, H);
+  fx.globalCompositeOperation = 'lighter';
+  // blade: reflected starlight, cold white
+  if (trail.length > 1) {
+    const now = performance.now();
+    for (let i = 1; i < trail.length; i++) {
+      const a = 1 - (now - trail[i].t) / 140;
+      fx.strokeStyle = `rgba(225,236,255,${(a * .9).toFixed(3)})`;
+      fx.lineWidth = Math.max(.5, a * 3.2 * S);
+      fx.shadowColor = 'rgba(160,200,255,.9)'; fx.shadowBlur = 10 * S;
+      fx.beginPath(); fx.moveTo(trail[i - 1].x, trail[i - 1].y); fx.lineTo(trail[i].x, trail[i].y); fx.stroke();
+    }
+    fx.shadowBlur = 0;
+  }
+  for (const p of shards) {
+    const a = 1 - p.life / p.max;
+    if (p.ring) {
+      fx.strokeStyle = rgba(p.col, a * .8); fx.lineWidth = 2 * S;
+      fx.beginPath(); fx.arc(p.x, p.y, p.r0 * (1 + p.life / p.max * 1.4), 0, Math.PI * 2); fx.stroke();
+      continue;
+    }
+    fx.save(); fx.translate(p.x, p.y); fx.rotate(p.rot); fx.globalAlpha = a;
+    fx.fillStyle = p.col;
+    fx.beginPath(); fx.moveTo(0, -p.s); fx.lineTo(p.s * .7, p.s * .6); fx.lineTo(-p.s * .7, p.s * .5); fx.closePath(); fx.fill();
+    fx.restore();
+  }
+  for (const m of motes) {
+    if (m.t < 0) continue;
+    const p = m.t / m.dur, e = p * p * (3 - 2 * p), u = 1 - e;
+    const x = u * u * m.x0 + 2 * u * e * m.cx + e * e * m.tx, y = u * u * m.y0 + 2 * u * e * m.cy + e * e * m.ty;
+    const rg = fx.createRadialGradient(x, y, 0, x, y, 9 * S);
+    rg.addColorStop(0, 'rgba(255,255,255,.95)'); rg.addColorStop(.35, rgba(m.col, .7)); rg.addColorStop(1, rgba(m.col, 0));
+    fx.fillStyle = rg; fx.fillRect(x - 9 * S, y - 9 * S, 18 * S, 18 * S);
+  }
+  fx.globalCompositeOperation = 'source-over';
+  if (showLights) drawLightGuides(t);
+}
+
+/* ---------------- background: deep space + the great geode below ---------------- */
+let starLayer = null, farRocks = [], dust = [], rim = [];
+function buildBg() {
+  const pad = 40 * S;
+  starLayer = document.createElement('canvas');
+  starLayer.width = (W + pad * 2) * DPR; starLayer.height = (H + pad * 2) * DPR;
+  const g = starLayer.getContext('2d'); g.scale(DPR, DPR);
+  const base = g.createRadialGradient(W * .45, H * .35, 0, W * .5, H * .5, Math.max(W, H) * .85);
+  base.addColorStop(0, '#120e1d'); base.addColorStop(1, '#040308');
+  g.fillStyle = base; g.fillRect(0, 0, W + pad * 2, H + pad * 2);
+  g.globalCompositeOperation = 'lighter';
+  [[120, 90, 230, .11, .3, .4, .55], [60, 40, 130, .14, .78, .62, .5], [90, 130, 255, .05, .12, .1, .35]].forEach(([r, gg, b, a, x, y, rr]) => {
+    const n = g.createRadialGradient(x * W + pad, y * H + pad, 0, x * W + pad, y * H + pad, W * rr);
+    n.addColorStop(0, `rgba(${r},${gg},${b},${a})`); n.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+    g.fillStyle = n; g.fillRect(0, 0, W + pad * 2, H + pad * 2);
+  });
+  const R = rnd(4242);
+  for (let i = 0; i < (W * H) / 700; i++) {
+    const x = R() * (W + pad * 2), y = R() * (H + pad * 2), s = R() < .03 ? 1.5 : R() * .9 + .2;
+    g.fillStyle = `rgba(232,236,255,${(R() * .6 + .12).toFixed(2)})`; g.fillRect(x, y, s, s);
+  }
+  // distant rock fragments, lit by the same two lights
+  const R2 = rnd(777);
+  farRocks = Array.from({ length: 7 }, (_, i) => {
+    const n = 6 + Math.floor(R2() * 3), size = W * (.008 + R2() * .022);
+    return { x: R2(), y: .15 + R2() * .6, size, rot: R2() * 6, vr: (R2() - .5) * .06, vx: (R2() - .5) * .004, depth: .3 + R2() * .5, shape: Array.from({ length: n }, (_, k) => .6 + R2() * .45) };
+  });
+  dust = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.pow(Math.random(), .6), vx: (Math.random() - .5) * .006, vy: (Math.random() - .5) * .006, ph: Math.random() * 6 }));
+  // crystal teeth along the rim of the great geode below the screen
+  const R3 = rnd(99);
+  rim = [];
+  for (let x = -.04; x < 1.04; x += .012 + R3() * .018) {
+    const arc = 1 - Math.pow((x - .5) / .62, 2);
+    rim.push({ x, base: 1.035 - arc * .055, h: .025 + R3() * .055 * (.6 + arc * .6), w: .01 + R3() * .014, lean: (R3() - .5) * .5 + (x - .5) * .4 });
+  }
+}
+function drawBg(t, parX, parY) {
+  const m = MOTION, pad = 40 * S;
+  bg.setTransform(DPR, 0, 0, DPR, 0, 0);
+  bg.drawImage(starLayer, -pad - parX * 2 * S * m, -pad - parY * 1.5 * S * m, W + pad * 2, H + pad * 2);
+  // the key light: a cold star, top-left
+  // the key light: a cold star just outside the frame, top-left; only its light leaks in
+  const sx = -W * .05 - parX * 2 * S * m, sy = -H * .1 - parY * 1.5 * S * m, tw = .9 + .1 * Math.sin(t * 1.3);
+  bg.globalCompositeOperation = 'lighter';
+  let rg = bg.createRadialGradient(sx, sy, 0, sx, sy, W * .42);
+  rg.addColorStop(0, `rgba(210,222,255,${.2 * tw})`); rg.addColorStop(.35, `rgba(160,185,255,${.06 * tw})`); rg.addColorStop(1, 'rgba(160,185,255,0)');
+  bg.fillStyle = rg; bg.fillRect(0, 0, W * .5, H * .7);
+  // geode glow, breathing
+  const br = .85 + .15 * Math.sin(t * .7);
+  rg = bg.createRadialGradient(W * .5, H * 1.18, 0, W * .5, H * 1.18, W * .62);
+  rg.addColorStop(0, `rgba(140,100,255,${.42 * br})`); rg.addColorStop(.45, `rgba(100,60,210,${.13 * br})`); rg.addColorStop(1, 'rgba(80,40,180,0)');
+  bg.fillStyle = rg; bg.fillRect(0, 0, W, H);
+  // dust, denser near the geode
+  for (const d of dust) {
+    d.x = (d.x + d.vx * m / 60 + 1) % 1; d.y = Math.min(1, Math.max(0, d.y + d.vy * m / 60));
+    const a = (.15 + .55 * d.y) * (.5 + .5 * Math.sin(t * 1.3 + d.ph));
+    bg.fillStyle = `rgba(200,180,255,${(a * .5).toFixed(3)})`;
+    bg.fillRect(d.x * W - parX * 3 * S * m, d.y * H - parY * 2 * S * m, 1.3, 1.3);
+  }
+  bg.globalCompositeOperation = 'source-over';
+  // far rocks: dark bodies, key rim top-left, violet rim underneath
+  for (const r of farRocks) {
+    r.x = (r.x + r.vx * m / 60 + 1.1) % 1.1; r.rot += r.vr * m / 60;
+    const x = (r.x - .05) * W - parX * r.depth * 6 * S * m, y = r.y * H + Math.sin(t * .3 + r.rot) * 3 * S * m - parY * r.depth * 4 * S * m;
+    bg.save(); bg.translate(x, y); bg.rotate(r.rot);
+    bg.beginPath();
+    r.shape.forEach((k, i) => { const a = i / r.shape.length * Math.PI * 2; const px = Math.cos(a) * r.size * k, py = Math.sin(a) * r.size * k * .8; i ? bg.lineTo(px, py) : bg.moveTo(px, py); });
+    bg.closePath(); bg.restore();
+    bg.fillStyle = `rgba(20,16,28,${.55 + r.depth * .4})`; bg.fill();
+    const lg = bg.createLinearGradient(x - r.size, y - r.size, x + r.size, y + r.size);
+    lg.addColorStop(0, `rgba(223,232,255,${.35 * r.depth})`); lg.addColorStop(.5, 'rgba(223,232,255,0)'); lg.addColorStop(.75, 'rgba(123,92,255,0)'); lg.addColorStop(1, `rgba(123,92,255,${.45 * r.depth})`);
+    bg.strokeStyle = lg; bg.lineWidth = 1; bg.stroke();
+  }
+  // the rim of the great geode: backlit crystal teeth
+  const ox = -parX * 5 * S * m, oy = -parY * 3 * S * m;
+  for (const c of rim) {
+    const bx = c.x * W + ox, by = c.base * H + oy, h = c.h * H, w = c.w * W, tipX = bx + c.lean * w;
+    bg.beginPath(); bg.moveTo(bx - w, by + H * .05); bg.lineTo(bx - w, by); bg.lineTo(tipX, by - h); bg.lineTo(bx + w, by); bg.lineTo(bx + w, by + H * .05); bg.closePath();
+    bg.fillStyle = '#0b0812'; bg.fill();
+    bg.strokeStyle = `rgba(150,115,255,${.35 * br})`; bg.lineWidth = 1;
+    bg.beginPath(); bg.moveTo(bx - w, by); bg.lineTo(tipX, by - h); bg.lineTo(bx + w, by); bg.stroke();
+  }
+}
+
+/* ---------------- light guides (debug overlay) ---------------- */
+let showLights = false;
+function drawLightGuides() {
+  const st = stage.getBoundingClientRect();
+  const sx = 0, sy = 0;
+  fx.save();
+  fx.setLineDash([4 * S, 5 * S]); fx.lineWidth = 1;
+  for (const b of Object.values(bodies)) {
+    const r = b.el.getBoundingClientRect();
+    const cx = r.left - st.left + r.width * .3, cy = r.top - st.top + r.height * .25;
+    fx.strokeStyle = 'rgba(223,232,255,.55)';
+    fx.beginPath(); fx.moveTo(sx, sy); fx.lineTo(cx, cy); fx.stroke();
+    const ux = r.left - st.left + r.width * .5, uy = r.bottom - st.top;
+    fx.strokeStyle = 'rgba(143,107,255,.65)';
+    fx.beginPath(); fx.moveTo(W * .5 + (ux - W * .5) * .4, H); fx.lineTo(ux, uy); fx.stroke();
+  }
+  fx.restore();
+}
+
+/* ---------------- input ---------------- */
+let pX = 0, pY = 0, tpX = 0, tpY = 0, last = null;
+stage.addEventListener('pointermove', e => {
+  const r = stage.getBoundingClientRect();
+  const x = e.clientX - r.left, y = e.clientY - r.top, now = performance.now();
+  tpX = (x / W) * 2 - 1; tpY = (y / H) * 2 - 1;
+  trail.push({ x, y, t: now });
+  if (last) {
+    const dt = Math.max(1, now - last.t) / 1000, dx = x - last.x, dy = y - last.y, len = Math.hypot(dx, dy);
+    if (len / dt > W * .7) {
+      for (const f of [...fruits]) {
+        const t = Math.max(0, Math.min(1, ((f.x - last.x) * dx + (f.y - last.y) * dy) / (len * len || 1)));
+        if (Math.hypot(last.x + dx * t - f.x, last.y + dy * t - f.y) < f.r * .95) slice(f, dx / len, dy / len);
+      }
+    }
+  }
+  last = { x, y, t: now };
+});
+stage.addEventListener('pointerleave', () => { tpX = 0; tpY = 0; last = null; });
+stage.addEventListener('pointerdown', e => {
+  const r = stage.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  for (const f of [...fruits]) if (Math.hypot(f.x - x, f.y - y) < f.r) slice(f, 0, -1);
+});
+document.getElementById('wLose').onclick = loseLife;
+document.getElementById('wNew').onclick = newGame;
+const lightsBtn = document.getElementById('wLights');
+lightsBtn.onclick = () => { showLights = !showLights; lightsBtn.setAttribute('aria-pressed', showLights); stage.classList.toggle('show-lights', showLights); };
+
+/* ---------------- loop ---------------- */
+function resize() {
+  const r = stage.getBoundingClientRect();
+  W = r.width; H = r.height; S = W / 1280; DPR = Math.min(2, devicePixelRatio || 1);
+  for (const c of [bgC, fxC]) { c.width = W * DPR; c.height = H * DPR; }
+  buildBg();
+}
+new ResizeObserver(resize).observe(stage);
+resize();
+let visible = true;
+new IntersectionObserver(([e]) => { visible = e.isIntersecting; }).observe(stage);
+let prev = performance.now();
+function frame(now) {
+  const dt = Math.min(.05, (now - prev) / 1000); prev = now;
+  if (visible) {
+    const t = now / 1000;
+    pX += (tpX - pX) * Math.min(1, dt * 3); pY += (tpY - pY) * Math.min(1, dt * 3);
+    drawBg(t, pX, pY);
+    for (const b of Object.values(bodies)) stepBody(b, t, dt, pX, pY);
+    stepGems(t, dt); stepFruits(dt); stepFx(dt);
+    const lit = scoreNum.querySelector('.lit');
+    if (lit) lit.style.filter = `drop-shadow(0 0 ${3 + scoreGlow * 9}px rgba(170,140,255,${.6 + scoreGlow * .4}))`;
+    drawFx(t);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+document.fonts?.ready.then(() => setScore(score));
+})();
+</script>
+</body>
+</html>
