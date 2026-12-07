@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { RenderScene } from './renderer.js';
-import { FRUIT_SPECS, menuCardRect, type FruitKind } from './types.js';
+import { FRUIT_SPECS, menuCardFootprint, menuCardRect, type FruitKind } from './types.js';
 
 interface LoadedAssetPack {
   whole: THREE.Object3D;
@@ -423,8 +423,9 @@ export class Fruit3DRenderer {
       const zo = frozenZ * 0.35;
       const ko = (camZ - zo) / camZ;
       for (const e of sceneData.entities) {
-        const c = menuCardRect(e, sceneData.nowMs, this.width);
-        if (!c) continue;
+        const r = menuCardRect(e, sceneData.nowMs, this.width);
+        if (!r) continue;
+        const c = menuCardFootprint(r); // includes the drawing-only float + hover zoom
         let occ = this.occluders[used];
         if (!occ) {
           occ = new THREE.Mesh(this.occluderGeo, this.occluderMat);
@@ -434,7 +435,7 @@ export class Fruit3DRenderer {
         }
         occ.visible = true;
         occ.position.set(this.toWorldX(c.x + c.w * 0.5, shakeX) * ko, this.toWorldY(c.y + c.h * 0.5, shakeY) * ko, zo);
-        occ.scale.set((c.w + 4) * ko, (c.h + 4) * ko, 1);
+        occ.scale.set(c.w * ko, c.h * ko, 1);
         used++;
       }
     }

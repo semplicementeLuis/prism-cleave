@@ -95,8 +95,15 @@ export function menuCardMetrics(cardW: number, radius: number): {
   fruitOffset: number;
 } {
   const cardH = Math.max(cardW * 1.3, radius * 5.4);
-  return { cardW, cardH, fruitOffset: cardH * 0.36 };
+  return { cardW, cardH, fruitOffset: cardH * CARD_FRUIT_FRAC };
 }
+
+/** Fruit centre (= geode cavity centre) as a fraction of the card height from its top edge. */
+export const CARD_FRUIT_FRAC = 0.36;
+/** Drawing-only hover zoom of a geode card (scale 1 + 0.03 · hoverAmount, about the cavity centre). */
+export const CARD_HOVER_SCALE = 0.03;
+/** Drawing-only margin covering a card's float (≤ 3 px, ±0.6°) and its damped pointer parallax. */
+export const CARD_DRAW_PAD = 6;
 
 export interface MenuCardRect { x: number; y: number; w: number; h: number; appear: number }
 
@@ -115,6 +122,23 @@ export function menuCardRect(entity: FruitEntity, nowMs: number, viewportW: numb
   const appear = 1 - Math.pow(1 - k, 3);
   if (appear <= 0.001) return null;
   return { x: ax - w * 0.5, y: ay - fruitOffset + (1 - appear) * 16, w, h, appear };
+}
+
+/**
+ * Everything a geode card may paint this frame: its rect at full hover zoom plus the float margin.
+ * The pause layering (2D clip + 3D depth occluders) uses this so frozen fruit never cross a card.
+ */
+export function menuCardFootprint(r: MenuCardRect): MenuCardRect {
+  const s = 1 + CARD_HOVER_SCALE;
+  const cx = r.x + r.w * 0.5;
+  const cy = r.y + r.h * CARD_FRUIT_FRAC;
+  return {
+    x: cx - r.w * 0.5 * s - CARD_DRAW_PAD,
+    y: cy - r.h * CARD_FRUIT_FRAC * s - CARD_DRAW_PAD,
+    w: r.w * s + CARD_DRAW_PAD * 2,
+    h: r.h * s + CARD_DRAW_PAD * 2,
+    appear: r.appear,
+  };
 }
 
 export interface FruitEntity {

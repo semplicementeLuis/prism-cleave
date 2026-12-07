@@ -1,9 +1,9 @@
 import { FloatBody, HUD_FLOATS, type Pose } from '../../../world/floatBody.js';
 import { LIFE_GEMS } from '../../../world/palette.js';
 import { mulberry32, type Rng } from '../../../world/random.js';
-import { deviceRatio, drawEngraved, drawSprite, FONT_SERIF, hudWidth, renderRockSprite, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
-import { drawCutGem, polygon } from '../../../ui/gemCanvas.js';
-import { rgba, shadeHex } from '../../../ui/gemMath.js';
+import { crystalPoint, deviceRatio, drawEngraved, drawSprite, FONT_SERIF, hudWidth, renderRockSprite, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
+import { drawCutGem } from '../../../ui/gemCanvas.js';
+import { rgba } from '../../../ui/gemMath.js';
 import type { RenderScene } from '../renderer.js';
 import { hudActions, type HudFrame } from './hudSignals.js';
 import { ejectGem, GEM_RISE_STAGGER_SEC, gemsToEject, newGem, riseGem, stepGem, type GemState } from './gemFlight.js';
@@ -25,25 +25,6 @@ const REDUCED_FADE_SEC = 0.2;
 const RISE_WHEN_AWAY_BELOW = 0.3;
 
 const easeInCubic = (p: number): number => p * p * p;
-
-/** Inward crystal point of a socket's druse lining (side view, rotated). */
-function crystalPoint(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, ang: number, color: string): void {
-  const c = Math.cos(ang), s = Math.sin(ang);
-  const T = (px: number, py: number): [number, number] => [x + px * c - py * s, y + px * s + py * c];
-  polygon(ctx, [T(-w / 2, 0), T(-w / 2, -h * 0.72), T(0, -h), T(0, 0)]);
-  ctx.fillStyle = shadeHex(color, 0.33);
-  ctx.fill();
-  polygon(ctx, [T(0, 0), T(0, -h), T(w / 2, -h * 0.72), T(w / 2, 0)]);
-  ctx.fillStyle = shadeHex(color, -0.17);
-  ctx.fill();
-  const [ax, ay] = T(0, 0), [bx, by] = T(0, -h);
-  ctx.beginPath();
-  ctx.moveTo(ax, ay);
-  ctx.lineTo(bx, by);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-  ctx.lineWidth = 0.5;
-  ctx.stroke();
-}
 
 /** Carved socket: dark recess, druse lining in the gem colour, dark rim and lit lower-right lip. */
 function bakeSocket(ctx: CanvasRenderingContext2D, i: number): void {

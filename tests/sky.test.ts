@@ -65,3 +65,19 @@ test('menuCardRect: cards only, rising 16 px into place, shared by 2D and the pa
   const mid = menuCardRect(card, 1000 + 80 + 200, 1280)!;
   assert.ok(mid.appear > 0 && mid.appear < 1 && mid.y > done.y && mid.y <= done.y + 16);
 });
+
+test('menuCardFootprint covers the full hover zoom (about the cavity) plus the float margin', async () => {
+  const { menuCardFootprint, CARD_DRAW_PAD, CARD_FRUIT_FRAC, CARD_HOVER_SCALE } = await import('../src/client/games/fruitNinja/types.js');
+  const r = { x: 100, y: 50, w: 200, h: 260, appear: 1 };
+  const f = menuCardFootprint(r);
+  const s = 1 + CARD_HOVER_SCALE;
+  const cy = r.y + r.h * CARD_FRUIT_FRAC;
+  assert.ok(Math.abs(f.x - (200 - 100 * s - CARD_DRAW_PAD)) < 1e-9);
+  assert.ok(Math.abs(f.y - (cy - r.h * CARD_FRUIT_FRAC * s - CARD_DRAW_PAD)) < 1e-9);
+  assert.ok(f.x + f.w >= r.x + r.w + 3 && f.y + f.h >= r.y + r.h + 3);
+  // float + damped parallax (0.4×) + tilt of a 272×354 card about its cavity, each axis
+  const { HUD_FLOATS } = await import('../src/client/world/floatBody.js');
+  const c = HUD_FLOATS.card, tilt = Math.sin((c.ampRotDeg * Math.PI) / 180);
+  assert.ok(CARD_DRAW_PAD >= c.ampX + 0.4 * c.parallaxPx + tilt * 354 * 0.64);
+  assert.ok(CARD_DRAW_PAD >= c.ampY * 1.35 + 0.4 * c.parallaxPx * 0.6 + tilt * 136);
+});

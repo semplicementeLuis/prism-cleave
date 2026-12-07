@@ -203,3 +203,10 @@ test('restart while playing or paused (score drops) is a new game that flushes t
   const resume = hudActions(frame('paused', 'classic', 3, 10), frame('playing', 'classic', 3, 10));
   assert.equal(resume.newGame, false);
 });
+
+test('glintDue fires once at the leftmost tilt only', async () => {
+  const { glintDue } = await import('../src/client/world/titleSlab.js');
+  assert.equal(glintDue(-0.3, -0.31, -0.1, 0.05), true);
+  assert.equal(glintDue(-0.3, -0.29, 0.05, 0.1), false);
+  assert.equal(glintDue(0.3, 0.31, 0.1, -0.05), false);
+});

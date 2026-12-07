@@ -1,7 +1,8 @@
 import { FILL_LIGHT, KEY_LIGHT, LIT_TEXT, STONE_BASE } from './palette.js';
 import { mulberry32 } from './random.js';
 import { roughOutline, type OutlineSpec, type Vec2 } from './rockShape.js';
-import { rgba } from '../ui/gemMath.js';
+import { rgba, shadeHex } from '../ui/gemMath.js';
+import { polygon } from '../ui/gemCanvas.js';
 
 /** A floating basalt fragment, in its own "rock units" (vw × vh). */
 export interface RockSpec { vw: number; vh: number; outline: OutlineSpec; thickness: number; vein?: boolean }
@@ -236,4 +237,35 @@ export function drawEngraved(
     }
   }
   ctx.restore();
+}
+
+/** Inward crystal point of a druse lining (side view): base at (x, y), tip `h` along angle `ang` − 90°. */
+export function crystalPoint(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, ang: number, color: string): void {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const T = (px: number, py: number): [number, number] => [x + px * c - py * s, y + px * s + py * c];
+  polygon(ctx, [T(-w / 2, 0), T(-w / 2, -h * 0.72), T(0, -h), T(0, 0)]);
+  ctx.fillStyle = shadeHex(color, 0.33);
+  ctx.fill();
+  polygon(ctx, [T(0, 0), T(0, -h), T(w / 2, -h * 0.72), T(w / 2, 0)]);
+  ctx.fillStyle = shadeHex(color, -0.17);
+  ctx.fill();
+  const [ax, ay] = T(0, 0), [bx, by] = T(0, -h);
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.lineWidth = 0.5;
+  ctx.stroke();
+}
+
+let fontEpoch = 0;
+let fontWatch = false;
+/** Bumps whenever a web font finishes loading: include it in the key of any sprite with baked text. */
+export function fontsEpoch(): number {
+  if (!fontWatch && typeof document !== 'undefined' && document.fonts) {
+    fontWatch = true;
+    document.fonts.addEventListener('loadingdone', () => { fontEpoch++; });
+    void document.fonts.ready.then(() => { fontEpoch++; });
+  }
+  return fontEpoch;
 }
