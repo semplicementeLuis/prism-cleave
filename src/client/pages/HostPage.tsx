@@ -11,6 +11,7 @@ import { FruitNinjaEngine } from '../games/fruitNinja/engine.js';
 import {
   computeLandingLayout,
   gameOverDock,
+  LANDING_DEFAULT_MODULES,
   LANDING_SLAB_EXP,
   LANDING_SLAB_JAG,
   LANDING_SLAB_THICK,
@@ -297,12 +298,28 @@ export function HostPage() {
     ? `${publicOrigin}/controller?room=${encodeURIComponent(telemetry.roomId)}`
     : '';
 
+  // module count of the real code: the layout picks an integer px/module for it
+  const qrModules = useMemo(() => {
+    if (!controllerUrl) return LANDING_DEFAULT_MODULES;
+    try {
+      return QRCode.create(controllerUrl).modules.size;
+    } catch {
+      return LANDING_DEFAULT_MODULES;
+    }
+  }, [controllerUrl]);
+  const landingLayout = useMemo(
+    () => computeLandingLayout(viewportWidth, viewportHeight, qrModules),
+    [viewportWidth, viewportHeight, qrModules],
+  );
+  // bitmap = exactly ppm px per module × an integer device factor: no fractional resampling
+  const qrScale = landingLayout.qr.ppm * Math.max(1, Math.round(window.devicePixelRatio || 1));
+
   useEffect(() => {
     if (!controllerUrl) return;
     let cancelled = false;
     // dark modules on a transparent ground: the quartz plate is the light, the plate padding the quiet zone
     QRCode.toDataURL(controllerUrl, {
-      width: 512,
+      scale: qrScale,
       margin: 0,
       color: { dark: '#0b0912ff', light: '#00000000' },
     })
@@ -315,7 +332,7 @@ export function HostPage() {
     return () => {
       cancelled = true;
     };
-  }, [controllerUrl]);
+  }, [controllerUrl, qrScale]);
 
   useEffect(() => {
     const id = window.setTimeout(() => setServerGrace(true), SERVER_GRACE_MS);
@@ -331,7 +348,6 @@ export function HostPage() {
   });
   const landingStatusLine = landingStatus(qrState, telemetry.controllerConnected);
   const plateMessage = landingPlateMessage(qrState);
-  const landingLayout = useMemo(() => computeLandingLayout(viewportWidth, viewportHeight), [viewportWidth, viewportHeight]);
 
   useEffect(() => {
     const sound = new SoundEngine();
@@ -840,11 +856,11 @@ export function HostPage() {
           <h1 className="visually-hidden">Prism Cleave</h1>
 
           <p
-            className={`landing-instruction ${landingLayout.side ? 'is-side' : ''}`}
+            className="landing-instruction"
             style={{
               ...boxStyle(landingLayout.instruction),
               fontSize: `${landingLayout.instructionPx}px`,
-              lineHeight: `${(landingLayout.instruction.bottom - landingLayout.instruction.top) / (landingLayout.side ? 2 : 1)}px`,
+              lineHeight: `${landingLayout.instruction.bottom - landingLayout.instruction.top}px`,
             }}
           >
             Inquadra il QR code con l’iPhone per iniziare
@@ -869,9 +885,10 @@ export function HostPage() {
                   className="landing-qr-img"
                   src={qr.dataUrl}
                   alt="QR code per collegare l’iPhone come controller: inquadralo con la fotocamera"
-                  width={landingLayout.qrPx}
-                  height={landingLayout.qrPx}
+                  width={landingLayout.qr.qrPx}
+                  height={landingLayout.qr.qrPx}
                   draggable={false}
+                  onError={() => setQr((prev) => ({ ...prev, dataUrl: '', failed: true }))}
                 />
               ) : (
                 <div className={`landing-plate-msg ${qrState === 'unreachable' ? 'is-error' : ''}`}>

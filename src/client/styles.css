@@ -352,12 +352,8 @@ body,
   pointer-events: none;
 }
 
-.landing-instruction.is-side {
-  justify-content: flex-start;
-  text-align: left;
-}
-
-/* the floating stone: a transform-only drift (5-10 s, sub-degree), never with reduced motion */
+/* the floating stone: a translation-only drift (no rotation: the QR modules stay axis-aligned),
+   never with reduced motion */
 .landing-slab {
   position: absolute;
   will-change: transform;
@@ -365,9 +361,9 @@ body,
 }
 
 @keyframes landingFloat {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  30% { transform: translate(1px, -2.5px) rotate(0.3deg); }
-  65% { transform: translate(-1.2px, 1.5px) rotate(-0.25deg); }
+  0%, 100% { transform: translate(0, 0); }
+  30% { transform: translate(1px, -2.5px); }
+  65% { transform: translate(-1px, 1.5px); }
 }
 
 /* polished quartz set in the stone: light gradient ground, thin lit bevel (key light top-left,
