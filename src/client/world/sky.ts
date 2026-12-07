@@ -117,18 +117,16 @@ export class GeodeSky {
   private rockSprites: RockSprite[] = [];
   private readonly dust = buildDust(90, 4242);
   private readonly teeth = buildRimTeeth(99);
-  /** Gradients are built lazily on the drawing context, once per size, then translated. */
-  private gradW = -1;
-  private gradH = -1;
-  private keyGrad: CanvasGradient | null = null;
-  private geodeGrad: CanvasGradient | null = null;
+  /** Soft radial glows baked once into small 256×256 sprites (GPU bilinear upscale). */
+  private keyGlowSprite: HTMLCanvasElement | null = null;
+  private geodeGlowSprite: HTMLCanvasElement | null = null;
 
   resize(w: number, h: number, dpr: number): void {
-    if (w === this.w && h === this.h && dpr === this.dpr && this.stars) return;
+    const skyDpr = Math.min(dpr, 1.25);
+    if (w === this.w && h === this.h && skyDpr === this.dpr && this.stars) return;
     this.w = w;
     this.h = h;
-    this.dpr = dpr;
-    this.gradW = -1;
+    this.dpr = skyDpr;
     this.buildStars();
     this.buildRim();
     this.buildRocks();
@@ -308,22 +306,33 @@ export class GeodeSky {
     });
   }
 
-  private ensureGradients(ctx: CanvasRenderingContext2D): void {
-    if (this.w === this.gradW && this.h === this.gradH && this.keyGrad && this.geodeGrad) return;
-    this.gradW = this.w;
-    this.gradH = this.h;
-    const { w: W } = this;
-    // both built at the origin; draw() translates to the centre
-    const kg = ctx.createRadialGradient(0, 0, 0, 0, 0, W * 0.42);
-    kg.addColorStop(0, 'rgba(210,222,255,0.2)');
-    kg.addColorStop(0.35, 'rgba(160,185,255,0.06)');
-    kg.addColorStop(1, 'rgba(160,185,255,0)');
-    this.keyGrad = kg;
-    const gg = ctx.createRadialGradient(0, 0, 0, 0, 0, W * 0.62);
-    gg.addColorStop(0, 'rgba(140,100,255,0.42)');
-    gg.addColorStop(0.45, 'rgba(100,60,210,0.13)');
-    gg.addColorStop(1, 'rgba(80,40,180,0)');
-    this.geodeGrad = gg;
+  private ensureGlowSprites(): void {
+    if (this.keyGlowSprite && this.geodeGlowSprite) return;
+    const bake = (stops: Array<[number, string]>): HTMLCanvasElement => {
+      const size = 256;
+      const half = size * 0.5;
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const g = c.getContext('2d');
+      if (g) {
+        const grad = g.createRadialGradient(half, half, 0, half, half, half);
+        for (const [pos, col] of stops) grad.addColorStop(pos, col);
+        g.fillStyle = grad;
+        g.fillRect(0, 0, size, size);
+      }
+      return c;
+    };
+    this.keyGlowSprite = bake([
+      [0, 'rgba(210,222,255,0.2)'],
+      [0.35, 'rgba(160,185,255,0.06)'],
+      [1, 'rgba(160,185,255,0)'],
+    ]);
+    this.geodeGlowSprite = bake([
+      [0, 'rgba(140,100,255,0.42)'],
+      [0.45, 'rgba(100,60,210,0.13)'],
+      [1, 'rgba(80,40,180,0)'],
+    ]);
   }
 
   /** parX/parY in [-1, 1]; motion 0 = static world; calm = any phase but playing. */
@@ -333,7 +342,7 @@ export class GeodeSky {
     const m = motion > 0 ? 1 : 0;
     const px = parX * m;
     const py = parY * m;
-    this.ensureGradients(ctx);
+    this.ensureGlowSprites();
     ctx.save();
 
     // stars + nebulae: 2 px parallax
@@ -345,22 +354,15 @@ export class GeodeSky {
     const ky = -H * 0.1 - py * 1.5;
     const kr = W * 0.42;
     ctx.globalAlpha = m ? 0.9 + 0.1 * Math.sin(t * 1.3) : 1;
-    ctx.translate(kx, ky);
-    ctx.fillStyle = this.keyGrad!;
-    ctx.fillRect(-30 - kx, -30 - ky, kx + kr + 30, ky + kr + 30);
-    ctx.translate(-kx, -ky);
+    ctx.drawImage(this.keyGlowSprite!, kx - kr, ky - kr, kr * 2, kr * 2);
 
     // geode glow below the screen, breathing
     const glow = geodeGlowStrength(t, calm, m);
     const gx = W * 0.5;
     const gy = H * 1.18;
     const gr = W * 0.62;
-    const top = Math.max(-30, gy - gr);
     ctx.globalAlpha = glow;
-    ctx.translate(gx, gy);
-    ctx.fillStyle = this.geodeGrad!;
-    ctx.fillRect(Math.max(-30, gx - gr) - gx, top - gy, Math.min(W + 30, gx + gr) - Math.max(-30, gx - gr), H + 30 - top);
-    ctx.translate(-gx, -gy);
+    ctx.drawImage(this.geodeGlowSprite!, gx - gr, gy - gr, gr * 2, gr * 2);
 
     // dust, denser near the geode
     ctx.fillStyle = 'rgb(200,180,255)';

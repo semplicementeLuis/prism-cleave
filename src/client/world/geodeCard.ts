@@ -3,6 +3,7 @@ import { hexToRgb, rgba } from '../ui/gemMath.js';
 import { FloatBody, HUD_FLOATS, type FloatParams } from './floatBody.js';
 import { KEY_LIGHT, STONE_BASE } from './palette.js';
 import { mulberry32 } from './random.js';
+import { roughOutline } from './rockShape.js';
 import { deviceRatio, drawEngraved, fontsEpoch, FONT_SERIF, FONT_UI, measureTracked, renderRockSprite } from './rockSprite.js';
 import { LruCache, quantizeWidth, SettledKeys } from './spriteCache.js';
 
@@ -18,7 +19,7 @@ const ICE = '#8fe3ff';
 const GLOW_IDLE = 0.35;
 const GLOW_HOVER = 0.7;
 /** Lab "MENU" orb: a small geode, `COMPACT_W × radius` wide. */
-const COMPACT_W = 3.6;
+const COMPACT_W = 6.0;
 /** Pointer parallax of the cards, damped so the cavity stays around its (non-parallaxed) fruit. */
 const CARD_PARALLAX = 0.4;
 /** Information text floor (spec §2: ≥ 14 px at 1080p), kept on every card width. */
@@ -168,15 +169,23 @@ function bakeBody(w: number, color: string, dpr: number): HTMLCanvasElement {
   back.addColorStop(1, rgba(color, 0));
   ctx.fillStyle = back;
   ctx.fillRect(g.cx - R, g.cy - R, R * 2, R * 2);
-  // concave: a soft inner shadow under the upper-left rim (the wall that faces away from the star)
-  const sh = ctx.createLinearGradient(g.cx - g.rx, g.cy - g.ry, g.cx + g.rx * 0.3, g.cy + g.ry * 0.3);
-  sh.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+  // concave: a deep inner wall shadow under the upper-left rim (facing away from the key light)
+  const sh = ctx.createLinearGradient(g.cx - g.rx, g.cy - g.ry, g.cx + g.rx * 0.45, g.cy + g.ry * 0.45);
+  sh.addColorStop(0, 'rgba(0, 0, 0, 0.82)');
+  sh.addColorStop(0.55, 'rgba(0, 0, 0, 0.32)');
   sh.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.lineJoin = 'round';
   trace(ctx, cav);
   ctx.strokeStyle = sh;
-  ctx.lineWidth = w * 0.14;
+  ctx.lineWidth = w * 0.2;
   ctx.stroke();
+  // soft cast shadow on the back wall below-right of the fruit (top-left key light)
+  const fsh = ctx.createRadialGradient(g.cx + g.rx * 0.14, g.cy + g.ry * 0.18, 0, g.cx + g.rx * 0.14, g.cy + g.ry * 0.18, g.rx * 0.62);
+  fsh.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+  fsh.addColorStop(0.6, 'rgba(0, 0, 0, 0.2)');
+  fsh.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = fsh;
+  ctx.fillRect(g.cx - R, g.cy - R, R * 2, R * 2);
 
   // druse: a band hugging the wall, packed clusters of stubby crystals base to base, bare stone
   // between clusters; the inner ~75 % of the radius stays clear so the lit hollow shows
@@ -272,19 +281,19 @@ function bakeLabels(e: FruitEntity, w: number, dpr: number): HTMLCanvasElement {
   const color = e.menuRingColor ?? ICE;
   if (e.menuTitle) {
     const size = fitSize(ctx, e.menuTitle, FONT_SERIF, Math.max(16, (compact ? 15 : 22) * k), 0.16, maxW, MIN_INFO_PX);
-    drawEngraved(ctx, e.menuTitle, g.cx, g.lipTop + L * (compact ? 0.55 : 0.33), { font: FONT_SERIF, size, tracking: size * 0.16, lit: true });
+    drawEngraved(ctx, e.menuTitle, g.cx, g.lipTop + L * (compact ? 0.48 : 0.24), { font: FONT_SERIF, size, tracking: size * 0.16, lit: true });
   }
   if (e.menuSubtitle && !compact) {
     // engraved, but the floor holds pale crystal light so it reads from the sofa
     const size = fitSize(ctx, e.menuSubtitle, FONT_UI, 15, 0.02, maxW, MIN_INFO_PX);
-    drawEngraved(ctx, e.menuSubtitle, g.cx, g.lipTop + L * 0.61, {
+    drawEngraved(ctx, e.menuSubtitle, g.cx, g.lipTop + L * 0.51, {
       font: FONT_UI, size, tracking: size * 0.02, lit: false, floor: 'rgba(228, 216, 255, 0.72)', lipAlpha: 0.7,
     });
   }
   if (e.menuBadge && !compact) {
     // a small inlay of mode-coloured light
     const size = fitSize(ctx, e.menuBadge, FONT_UI, MIN_INFO_PX, 0.16, maxW, MIN_INFO_PX);
-    drawEngraved(ctx, e.menuBadge, g.cx, g.lipTop + L * 0.89, {
+    drawEngraved(ctx, e.menuBadge, g.cx, g.lipTop + L * 0.78, {
       font: FONT_UI, size, tracking: size * 0.16, lit: false, floor: rgba(color, 0.78), lipAlpha: 0.3,
     });
   }
@@ -355,6 +364,72 @@ export function geodeCardRect(e: FruitEntity, nowMs: number, viewportW: number, 
   return { x: ax - w / 2, y: ay - h * CARD_FRUIT_FRAC, w, h, appear: k };
 }
 
+const cavityGlowCache = new Map<string, HTMLCanvasElement>();
+function cavityGlowSprite(color: string): HTMLCanvasElement {
+  const hit = cavityGlowCache.get(color);
+  if (hit) return hit;
+  // Unit space: x in [-rx*1.2, rx*1.2] = [-0.408, 0.408], y in [-ry*1.3, ry*1.3] = [-0.39, 0.39]
+  const size = 160;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d');
+  if (g) {
+    const sx = size / (0.34 * 2.4);
+    const sy = size / (0.3 * 2.6);
+    g.save();
+    g.translate(size * 0.5, size * 0.5);
+    g.scale(sx, sy);
+    trace(g, cavityUnit(color), 1);
+    g.clip();
+    const gy = 0.3 * 0.15;
+    const glow = g.createRadialGradient(0, gy, 0, 0, gy, 0.34 * 0.95);
+    glow.addColorStop(0, rgba(color, 1));
+    glow.addColorStop(0.5, rgba(color, 0.35));
+    glow.addColorStop(1, rgba(color, 0));
+    g.fillStyle = glow;
+    g.fillRect(-0.45, -0.45, 0.9, 0.9);
+    g.restore();
+  }
+  cavityGlowCache.set(color, c);
+  return c;
+}
+
+/**
+ * Card rock silhouette in unit card widths (w = 1, h = 1.3), centred on the cavity (0, 0) with +y down.
+ * Slightly inset (0.985) so a depth occluder never pokes outside the 2D rock edge.
+ */
+const rockOutlineCache = new Map<string, Pt[]>();
+export function cardRockOutline(color: string): Pt[] {
+  const hit = rockOutlineCache.get(color);
+  if (hit) return hit;
+  const thick = 0.05;
+  const h = 1.3;
+  const g = geometry(1, h);
+  const pts = roughOutline({
+    cx: 0.5,
+    cy: (h - thick) / 2 + 1 / 240,
+    w: (1 - 4 / 240) / 1.05,
+    h: (h - thick - 4 / 240) / 1.05,
+    seed: hashStr(color) % 997,
+    jag: 0.05,
+    points: 40,
+  });
+  const out: Pt[] = pts.map(([px, py], i) => {
+    const a = (i / pts.length) * Math.PI * 2;
+    const extrude = Math.sin(a) > 0 ? thick * Math.sin(a) : 0;
+    return [(px - g.cx) * 0.998, (py + extrude - g.cy) * 0.998];
+  });
+  rockOutlineCache.set(color, out);
+  return out;
+}
+
+export function cardCavityOutline(color: string): Pt[] {
+  return cavityUnit(color);
+}
+
+export { CARD_PARALLAX };
+
 /** Paint a card with its cavity centre at the current origin. */
 function paintCard(ctx: CanvasRenderingContext2D, sprites: GeodeCardSprites, e: FruitEntity, w: number, h: number, hover: number, dpr: number): void {
   const g = geometry(w, h);
@@ -366,18 +441,13 @@ function paintCard(ctx: CanvasRenderingContext2D, sprites: GeodeCardSprites, e: 
   ctx.drawImage(lab.canvas, -w / 2, (lg.lipTop - lg.cy) * f, w, (lg.h - lg.lipTop) * f);
   // the hollow glows in the mode colour from the back; it brightens under the pointer
   const a = GLOW_IDLE + (GLOW_HOVER - GLOW_IDLE) * hover;
-  ctx.save();
-  trace(ctx, cavityUnit(color), w);
-  ctx.clip();
-  const gy = g.ry * 0.15;
-  const glow = ctx.createRadialGradient(0, gy, 0, 0, gy, g.rx * 0.95);
-  glow.addColorStop(0, rgba(color, a));
-  glow.addColorStop(0.5, rgba(color, a * 0.35));
-  glow.addColorStop(1, rgba(color, 0));
+  const prevComp = ctx.globalCompositeOperation;
+  const prevAlpha = ctx.globalAlpha;
   ctx.globalCompositeOperation = 'screen';
-  ctx.fillStyle = glow;
-  ctx.fillRect(-g.rx * 1.2, -g.ry * 1.3, g.rx * 2.4, g.ry * 2.6);
-  ctx.restore();
+  ctx.globalAlpha = prevAlpha * a;
+  ctx.drawImage(cavityGlowSprite(color), -g.rx * 1.2, -g.ry * 1.3, g.rx * 2.4, g.ry * 2.6);
+  ctx.globalAlpha = prevAlpha;
+  ctx.globalCompositeOperation = prevComp;
 }
 
 /** Draw one half-geode card on the background canvas (under the 3D fruit). */

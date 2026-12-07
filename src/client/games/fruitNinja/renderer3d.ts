@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { motionScale } from '../../world/floatBody.js';
+import { FloatBody, HUD_FLOATS, motionScale } from '../../world/floatBody.js';
+import { CARD_PARALLAX, cardCavityOutline, cardRockOutline, geodeCardRect } from '../../world/geodeCard.js';
 import type { RenderScene } from './renderer.js';
-import { FRUIT_SPECS, menuCardFootprint, menuCardRect, type FruitKind } from './types.js';
+import { CARD_FRUIT_FRAC, CARD_HOVER_SCALE, FRUIT_SPECS, type FruitKind } from './types.js';
 
 interface LoadedAssetPack {
   whole: THREE.Object3D;
@@ -50,12 +51,16 @@ export class Fruit3DRenderer {
   private assets = new Map<FruitKind, LoadedAssetPack>();
   private wholeNodes = new Map<number, NodeEntry & { kind: FruitKind }>();
   private shardNodes = new Map<number, NodeEntry & { key: string }>();
+  private activeWholeIds = new Set<number>();
+  private activeShardIds = new Set<number>();
   /** Pause: original material → dimmed clone, and back (swapping restores the exact originals). */
   private dimmedOf = new Map<THREE.Material, THREE.Material>();
   private originalOf = new Map<THREE.Material, THREE.Material>();
-  /** Depth-only planes over the pause cards, so the frozen world never draws over them. */
+  /** Depth-only rock-shaped meshes over the pause cards, so the frozen world never draws over them. */
   private occluders: THREE.Mesh[] = [];
-  private occluderGeo = new THREE.PlaneGeometry(1, 1);
+  private occluderGeos = new Map<string, THREE.ShapeGeometry>();
+  private rimOccluderGeos = new Map<string, THREE.ShapeGeometry>();
+  private occluderFloats = new Map<number, FloatBody>();
   private occluderMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true });
 
   private loadedCount = 0;
@@ -268,7 +273,7 @@ export class Fruit3DRenderer {
           envMapIntensity: isBomb ? 0.9 : 1.75,
           transparent: !isBomb,
           opacity: isBomb ? 1.0 : isShard ? 0.92 : 0.9,
-          side: THREE.DoubleSide,
+          side: isShard ? THREE.DoubleSide : THREE.FrontSide,
           flatShading: true,
           emissive: emCol,
           // bomb iron only catches a faint warm cast from its own core
@@ -306,7 +311,7 @@ export class Fruit3DRenderer {
   resize(width: number, height: number): void {
     this.width = Math.max(320, width);
     this.height = Math.max(240, height);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.width, this.height, false);
 
@@ -326,6 +331,57 @@ export class Fruit3DRenderer {
 
   private toWorldY(sy: number, shakeY: number): number {
     return this.height * 0.5 - sy - shakeY;
+  }
+
+  private getOccluderGeo(color: string): THREE.ShapeGeometry {
+    let geo = this.occluderGeos.get(color);
+    if (!geo) {
+      const pts = cardRockOutline(color);
+      const shape = new THREE.Shape();
+      pts.forEach(([x, y], i) => {
+        if (i === 0) shape.moveTo(x, -y);
+        else shape.lineTo(x, -y);
+      });
+      shape.closePath();
+      geo = new THREE.ShapeGeometry(shape);
+      this.occluderGeos.set(color, geo);
+    }
+    return geo;
+  }
+
+  private getRimOccluderGeo(color: string): THREE.ShapeGeometry {
+    let geo = this.rimOccluderGeos.get(color);
+    if (!geo) {
+      const pts = cardRockOutline(color);
+      const shape = new THREE.Shape();
+      pts.forEach(([x, y], i) => {
+        if (i === 0) shape.moveTo(x, -y);
+        else shape.lineTo(x, -y);
+      });
+      shape.closePath();
+      const cav = cardCavityOutline(color);
+      const hole = new THREE.Path();
+      for (let i = cav.length - 1; i >= 0; i--) {
+        const [x, y] = cav[i];
+        if (i === cav.length - 1) hole.moveTo(x, -y);
+        else hole.lineTo(x, -y);
+      }
+      hole.closePath();
+      shape.holes.push(hole);
+      geo = new THREE.ShapeGeometry(shape);
+      this.rimOccluderGeos.set(color, geo);
+    }
+    return geo;
+  }
+
+  private getOccluderFloat(id: number): FloatBody {
+    let b = this.occluderFloats.get(id);
+    if (!b) {
+      b = new FloatBody({ ...HUD_FLOATS.card, phase: HUD_FLOATS.card.phase + id * 1.7 });
+      if (this.occluderFloats.size >= 64) this.occluderFloats.clear();
+      this.occluderFloats.set(id, b);
+    }
+    return b;
   }
 
   render(sceneData: RenderScene): void {
@@ -348,10 +404,10 @@ export class Fruit3DRenderer {
     const paused = sceneData.hud.phase === 'paused';
     const camZ = this.camera.position.z;
     const frozenZ = -Math.max(600, this.height * 0.8);
-    const kFrozen = (camZ - frozenZ) / camZ;
 
     // 1. Sync Whole Crystal Fruits & Menu Orbs (+ fruit held frozen while paused, drawn static)
-    const activeWholeIds = new Set<number>();
+    const activeWholeIds = this.activeWholeIds;
+    activeWholeIds.clear();
     for (const list of [sceneData.entities, sceneData.frozenEntities]) {
       const frozen = list === sceneData.frozenEntities;
       for (const e of list) {
@@ -371,8 +427,9 @@ export class Fruit3DRenderer {
 
         const hover = e.hoverAmount ?? 0;
         const scaleBoost = (e.kind === 'banana' ? 1.18 : 1.08) * (1 + hover * 0.05);
-        const k = frozen ? kFrozen : 1;
-        entry.obj.position.set(this.toWorldX(e.x, shakeX) * k, this.toWorldY(e.y, shakeY) * k, frozen ? frozenZ : hover * 12);
+        const z = frozen ? frozenZ : e.menuAction ? -16 + hover * 10 : hover * 12;
+        const k = (camZ - z) / camZ;
+        entry.obj.position.set(this.toWorldX(e.x, shakeX) * k, this.toWorldY(e.y, shakeY) * k, z);
         entry.obj.scale.setScalar(e.radius * scaleBoost * k);
         entry.obj.rotation.order = 'XYZ';
         entry.obj.rotation.set(e.rotX, e.rotY, e.rotZ);
@@ -386,7 +443,8 @@ export class Fruit3DRenderer {
     }
 
     // 2. Sync Exploding 3D Crystal Shards (frozen in pause: same backdrop treatment)
-    const activeShardIds = new Set<number>();
+    const activeShardIds = this.activeShardIds;
+    activeShardIds.clear();
     for (const s of sceneData.shards) {
       activeShardIds.add(s.id);
       const pack = this.assets.get(s.kind);
@@ -420,27 +478,44 @@ export class Fruit3DRenderer {
       }
     }
 
-    // 3. Card occluders: depth-only planes at 0.35 × the backdrop depth, drawn before everything
+    // 3. Card occluders:
+    //    - In pause: solid rock silhouette at 0.35 × backdrop depth hides frozen world behind cards.
+    //    - Always for cards: hollow-rim rock wall at z = +22 tucks fruit edges inside the 3D cavity.
     let used = 0;
-    if (paused) {
-      const zo = frozenZ * 0.35;
-      const ko = (camZ - zo) / camZ;
-      for (const e of sceneData.entities) {
-        const r = menuCardRect(e, sceneData.nowMs, this.width, this.motion);
-        if (!r) continue;
-        const c = menuCardFootprint(r); // includes the drawing-only float + hover zoom
-        let occ = this.occluders[used];
-        if (!occ) {
-          occ = new THREE.Mesh(this.occluderGeo, this.occluderMat);
-          occ.renderOrder = -1;
-          this.occluders.push(occ);
-          this.scene.add(occ);
-        }
-        occ.visible = true;
-        occ.position.set(this.toWorldX(c.x + c.w * 0.5, shakeX) * ko, this.toWorldY(c.y + c.h * 0.5, shakeY) * ko, zo);
-        occ.scale.set(c.w * ko, c.h * ko, 1);
-        used++;
+    const ctrl = sceneData.controller;
+    const hasPtr = ctrl.connected || ctrl.source === 'mouse';
+    const parX = hasPtr ? (ctrl.x - 0.5) * 2 : 0;
+    const parY = hasPtr ? (ctrl.y - 0.5) * 2 : 0;
+    const tSec = sceneData.nowMs * 0.001;
+    const placeOcc = (geo: THREE.ShapeGeometry, cx: number, cy: number, s: number, rotDeg: number, z: number) => {
+      const k = (camZ - z) / camZ;
+      let occ = this.occluders[used];
+      if (!occ) {
+        occ = new THREE.Mesh(geo, this.occluderMat);
+        occ.renderOrder = -1;
+        this.occluders.push(occ);
+        this.scene.add(occ);
+      } else if (occ.geometry !== geo) {
+        occ.geometry = geo;
       }
+      occ.visible = true;
+      occ.position.set(this.toWorldX(cx, shakeX) * k, this.toWorldY(cy, shakeY) * k, z);
+      occ.rotation.set(0, 0, -(rotDeg * Math.PI) / 180);
+      occ.scale.set(s * k, s * k, 1);
+      used++;
+    };
+    const zo = frozenZ * 0.35;
+    const zRim = 22;
+    for (const e of sceneData.entities) {
+      const r = geodeCardRect(e, sceneData.nowMs, this.width, this.motion);
+      if (!r) continue;
+      const color = e.menuRingColor ?? '#8fe3ff';
+      const p = this.getOccluderFloat(e.id).pose(tSec, parX * CARD_PARALLAX, parY * CARD_PARALLAX, this.motion);
+      const s = r.w * (1 + CARD_HOVER_SCALE * (e.hoverAmount ?? 0));
+      const cx = r.x + r.w * 0.5 + p.x;
+      const cy = r.y + r.h * CARD_FRUIT_FRAC + p.y;
+      if (paused) placeOcc(this.getOccluderGeo(color), cx, cy, s, p.rotDeg, zo);
+      placeOcc(this.getRimOccluderGeo(color), cx, cy, s, p.rotDeg, zRim);
     }
     for (let i = used; i < this.occluders.length; i++) this.occluders[i].visible = false;
 
@@ -476,7 +551,8 @@ export class Fruit3DRenderer {
   dispose(): void {
     this.disposed = true;
     for (const d of this.dimmedOf.values()) d.dispose();
-    this.occluderGeo.dispose();
+    for (const g of this.occluderGeos.values()) g.dispose();
+    for (const g of this.rimOccluderGeos.values()) g.dispose();
     this.occluderMat.dispose();
     this.envRT.dispose();
     this.pmrem.dispose();

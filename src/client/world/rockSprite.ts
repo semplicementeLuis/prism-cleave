@@ -187,6 +187,25 @@ export function fillTracked(ctx: CanvasRenderingContext2D, text: string, x: numb
   return total;
 }
 
+/** Stroke text with letter-spacing (mirrors fillTracked). */
+function strokeTracked(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, tracking: number): void {
+  const chars = Array.from(text);
+  if (tracking <= 0.1) {
+    ctx.strokeText(text, x, y);
+    return;
+  }
+  const widths = chars.map((ch) => ctx.measureText(ch).width);
+  const total = widths.reduce((a, b) => a + b, 0) + tracking * Math.max(0, chars.length - 1);
+  const prevAlign = ctx.textAlign;
+  let cursor = prevAlign === 'left' ? x : prevAlign === 'right' ? x - total : x - total * 0.5;
+  ctx.textAlign = 'left';
+  for (let i = 0; i < chars.length; i++) {
+    ctx.strokeText(chars[i], cursor, y);
+    cursor += widths[i] + tracking;
+  }
+  ctx.textAlign = prevAlign;
+}
+
 export function measureTracked(ctx: CanvasRenderingContext2D, text: string, tracking: number): number {
   const chars = Array.from(text);
   return chars.reduce((s, ch) => s + ctx.measureText(ch).width, 0) + tracking * Math.max(0, chars.length - 1);
@@ -218,21 +237,27 @@ export function drawEngraved(
   ctx.fillStyle = o.floor ?? '#08070b';
   fillTracked(ctx, text, x, y, o.tracking);
   if (o.lit) {
-    const m = ctx.getTransform();
-    const devPerUnit = Math.hypot(m.a, m.b) || 1;
     const glow = Math.max(0, o.glow ?? 0);
+    const baseAlpha = ctx.globalAlpha * Math.max(0, Math.min(1, o.litAlpha ?? 1));
+    // Soft halo via layered strokes (avoids browser shadowBlur vertical-offset bugs on fractional DPR)
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgb(170, 140, 255)';
+    ctx.globalAlpha = baseAlpha * (0.14 + 0.14 * glow);
+    ctx.lineWidth = (4.5 + 8 * glow) * Math.max(0.6, o.size / 40);
+    strokeTracked(ctx, text, x, y, o.tracking);
+    ctx.globalAlpha = baseAlpha * (0.28 + 0.2 * glow);
+    ctx.lineWidth = (2 + 3.5 * glow) * Math.max(0.6, o.size / 40);
+    strokeTracked(ctx, text, x, y, o.tracking);
+
     const g = ctx.createLinearGradient(0, y - o.size * 0.72, 0, y);
     g.addColorStop(0, LIT_TEXT[0]);
     g.addColorStop(0.5, LIT_TEXT[1]);
     g.addColorStop(1, LIT_TEXT[2]);
-    ctx.globalAlpha *= Math.max(0, Math.min(1, o.litAlpha ?? 1));
+    ctx.globalAlpha = baseAlpha;
     ctx.fillStyle = g;
-    ctx.shadowColor = `rgba(170, 140, 255, ${Math.min(1, 0.7 + 0.3 * glow)})`;
-    ctx.shadowBlur = (3 + 9 * glow) * devPerUnit;
     fillTracked(ctx, text, x, y, o.tracking);
     if (glow > 0.02) {
-      ctx.shadowBlur = 0;
-      ctx.globalAlpha *= glow * 0.45;
+      ctx.globalAlpha = baseAlpha * glow * 0.45;
       ctx.fillStyle = '#ffffff';
       fillTracked(ctx, text, x, y, o.tracking);
     }

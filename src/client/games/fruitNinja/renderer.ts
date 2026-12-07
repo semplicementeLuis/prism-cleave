@@ -3,7 +3,7 @@ import { rgba, shadeHex } from '../../ui/gemMath.js';
 import { drawCutGem } from '../../ui/gemCanvas.js';
 import { motionScale, type Pose } from '../../world/floatBody.js';
 import { CardSplits, drawGeodeCard, GeodeCardSprites } from '../../world/geodeCard.js';
-import { deviceRatio, fillTracked as drawTrackedText, FONT_SERIF, FONT_UI } from '../../world/rockSprite.js';
+import { deviceRatio, fillTracked as drawTrackedText, fontsEpoch, FONT_SERIF, FONT_UI, measureTracked } from '../../world/rockSprite.js';
 import { GeodeSky } from '../../world/sky.js';
 import { TitleSlab } from '../../world/titleSlab.js';
 import { LightMotes } from './hud/lightMotes.js';
@@ -104,7 +104,7 @@ export class FruitNinjaRenderer {
   private prevCards = new Map<number, FruitEntity>();
   private curCards = new Map<number, FruitEntity>();
   private bgLastMs = -1;
-  private fxLastMs = -1;
+  private footerCache: { key: string; canvas: HTMLCanvasElement; w: number; h: number } | null = null;
 
   /** Layer 1 (BEHIND Three.js 3D WebGL canvas): the geode sky + carved cards */
   renderBackground(ctx: CanvasRenderingContext2D, scene: RenderScene): void {
@@ -139,6 +139,11 @@ export class FruitNinjaRenderer {
     for (const entity of scene.entities) {
       if (entity.menuAction) drawGeodeCard(ctx, entity, nowMs, this.cardSprites, view);
     }
+    this.syncCardSplits(scene);
+    this.splits.step(dt);
+    if (this.splits.active) {
+      this.splits.draw(ctx, this.cardSprites);
+    }
     // scene.frozenEntities (paused fruit) are 3D-only: renderer3d draws them static; no 2D layer.
 
     if (hud.phase === 'lab') {
@@ -164,12 +169,15 @@ export class FruitNinjaRenderer {
       ctx.save();
       ctx.translate(ring.x, ring.y);
       ctx.rotate(ring.angle);
-      ctx.globalAlpha = ratio * 0.8;
+      const baseLw = 1.5 + ratio * 4;
+      // soft halo without shadowBlur
+      ctx.globalAlpha = ratio * 0.24;
       ctx.strokeStyle = ring.color;
-      ctx.lineWidth = 1.5 + ratio * 4;
-      ctx.shadowColor = ring.color;
-      ctx.shadowBlur = 16;
+      ctx.lineWidth = baseLw + 10;
       octagon(ctx, 0, 0, ring.radius);
+      ctx.stroke();
+      ctx.globalAlpha = ratio * 0.85;
+      ctx.lineWidth = baseLw;
       ctx.stroke();
       ctx.globalAlpha = ratio * 0.55;
       ctx.strokeStyle = '#ffffff';
@@ -188,8 +196,6 @@ export class FruitNinjaRenderer {
         ctx.translate(p.x, p.y);
         ctx.rotate(nowMs * 0.008 + p.x * 0.02);
         ctx.fillStyle = p.color;
-        ctx.shadowColor = p.color;
-        ctx.shadowBlur = 10;
         ctx.beginPath();
         for (let i = 0; i < 8; i++) {
           const rad = i % 2 === 0 ? r * 1.7 : r * 0.38;
@@ -198,6 +204,10 @@ export class FruitNinjaRenderer {
           else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
         }
         ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha *= 0.28;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 1.9, 0, Math.PI * 2);
         ctx.fill();
       } else {
         const r = p.radius * (0.4 + 0.6 * ratio);
@@ -214,6 +224,13 @@ export class FruitNinjaRenderer {
       const ratio = Math.max(0, f.life / f.maxLife);
       ctx.save();
       ctx.lineCap = 'round';
+      ctx.globalAlpha = ratio * 0.22;
+      ctx.strokeStyle = f.color;
+      ctx.lineWidth = 12 + ratio * 14;
+      ctx.beginPath();
+      ctx.moveTo(f.ax, f.ay);
+      ctx.lineTo(f.bx, f.by);
+      ctx.stroke();
       ctx.globalAlpha = ratio * 0.6;
       ctx.strokeStyle = '#c4b5fd';
       ctx.lineWidth = 4 + ratio * 7;
@@ -223,8 +240,6 @@ export class FruitNinjaRenderer {
       ctx.stroke();
       ctx.strokeStyle = f.color;
       ctx.lineWidth = 3 + ratio * 6;
-      ctx.shadowColor = f.color;
-      ctx.shadowBlur = 18;
       ctx.beginPath();
       ctx.moveTo(f.ax, f.ay);
       ctx.lineTo(f.bx, f.by);
@@ -242,31 +257,37 @@ export class FruitNinjaRenderer {
     for (const ft of scene.texts) {
       const ratio = Math.max(0, ft.life / ft.maxLife);
       const scale = ratio > 0.8 ? 1 + (1 - ratio) * 1.4 : 1;
+      const alpha = Math.min(1, ratio * 1.6);
       ctx.save();
-      ctx.globalAlpha = Math.min(1, ratio * 1.6);
       ctx.translate(ft.x, ft.y);
       ctx.scale(scale, scale);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      // free text in space is made of light: no outline, a halo in the fruit's colour
+      ctx.lineJoin = 'round';
+      // free text in space is made of light: soft halo stroke in the fruit's colour (no shadowBlur)
       const hex = ft.color.startsWith('#') ? ft.color : ICE;
       ctx.font = `700 ${ft.size}px ${FONT_SERIF}`;
-      ctx.shadowColor = rgba(hex, 0.85);
-      ctx.shadowBlur = ft.size * 0.45;
+      ctx.globalAlpha = alpha * 0.3;
+      ctx.strokeStyle = hex;
+      ctx.lineWidth = ft.size * 0.22;
+      ctx.strokeText(ft.text, 0, 0);
+      ctx.globalAlpha = alpha;
       ctx.fillStyle = shadeHex(hex, 0.45);
       ctx.fillText(ft.text, 0, 0);
-      ctx.shadowBlur = 0;
-      ctx.globalAlpha *= 0.55;
+      ctx.globalAlpha = alpha * 0.55;
       ctx.fillStyle = '#ffffff';
       ctx.fillText(ft.text, 0, 0);
       if (ft.subtext) {
-        ctx.globalAlpha = Math.min(1, ratio * 1.6);
-        ctx.font = `700 ${Math.round(ft.size * 0.36)}px ${FONT_UI}`;
+        const subSize = Math.round(ft.size * 0.36);
         const sy = ft.size * 0.86;
-        ctx.shadowColor = rgba(hex, 0.8);
-        ctx.shadowBlur = ft.size * 0.25;
+        ctx.font = `700 ${subSize}px ${FONT_UI}`;
+        ctx.globalAlpha = alpha * 0.28;
+        ctx.strokeStyle = hex;
+        ctx.lineWidth = subSize * 0.26;
+        ctx.strokeText(ft.subtext, 0, sy);
+        ctx.globalAlpha = alpha;
         ctx.fillStyle = '#f4f0ff';
-        drawTrackedText(ctx, ft.subtext, 0, sy, ft.size * 0.06);
+        ctx.fillText(ft.subtext, 0, sy);
       }
       ctx.restore();
     }
@@ -281,18 +302,6 @@ export class FruitNinjaRenderer {
 
     ctx.restore();
 
-    // a cut card splits in two; the rest of its row fades (spec §4.6)
-    const dt = this.fxLastMs < 0 ? 0 : Math.max(0, Math.min(0.1, (nowMs - this.fxLastMs) * 0.001));
-    this.fxLastMs = nowMs;
-    this.syncCardSplits(scene);
-    this.splits.step(dt);
-    if (this.splits.active) {
-      ctx.save();
-      ctx.translate(scene.shakeX, scene.shakeY);
-      this.splits.draw(ctx, this.cardSprites);
-      ctx.restore();
-    }
-
     this.drawBladeTrail(ctx, scene.trail, nowMs);
     this.drawCanvasHud(ctx, scene);
     this.drawPointerReticle(ctx, scene.controller, width, height, scene.showLabOverlay || scene.hud.phase === 'lab');
@@ -302,6 +311,9 @@ export class FruitNinjaRenderer {
 
   private drawBladeTrail(ctx: CanvasRenderingContext2D, trail: TrailPoint[], nowMs: number): void {
     if (trail.length < 2) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     let runStart = -1;
     const renderRun = (startIdx: number, endIdx: number) => {
       const len = endIdx - startIdx + 1;
@@ -319,41 +331,37 @@ export class FruitNinjaRenderer {
         const ex = next ? (curr.x + next.x) * 0.5 : curr.x;
         const ey = next ? (curr.y + next.y) * 0.5 : curr.y;
 
-        ctx.save();
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.globalAlpha = life * 0.36;
-        ctx.strokeStyle = '#a78bfa';
-        ctx.lineWidth = width * 2.3;
-        ctx.shadowColor = '#8b5cf6';
-        ctx.shadowBlur = 18;
+        // Soft outer violet glow (replaces shadowBlur)
         ctx.beginPath();
         ctx.moveTo(sx - 1.5, sy + 1.5);
         if (next) ctx.quadraticCurveTo(curr.x - 1.5, curr.y + 1.5, ex - 1.5, ey + 1.5);
         else ctx.lineTo(ex - 1.5, ey + 1.5);
+        ctx.globalAlpha = life * 0.14;
+        ctx.strokeStyle = '#8b5cf6';
+        ctx.lineWidth = width * 3.8;
+        ctx.stroke();
+        ctx.globalAlpha = life * 0.34;
+        ctx.strokeStyle = '#a78bfa';
+        ctx.lineWidth = width * 2.2;
         ctx.stroke();
 
-        ctx.globalAlpha = life * 0.62;
-        ctx.strokeStyle = '#67d8ff';
-        ctx.lineWidth = width * 1.55;
-        ctx.shadowColor = '#38bdf8';
-        ctx.shadowBlur = 14;
+        // Cyan plasma sheath + core (replaces shadowBlur)
         ctx.beginPath();
         ctx.moveTo(sx, sy);
         if (next) ctx.quadraticCurveTo(curr.x, curr.y, ex, ey);
         else ctx.lineTo(ex, ey);
+        ctx.globalAlpha = life * 0.22;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = width * 2.4;
         ctx.stroke();
-
+        ctx.globalAlpha = life * 0.65;
+        ctx.strokeStyle = '#67d8ff';
+        ctx.lineWidth = width * 1.45;
+        ctx.stroke();
         ctx.globalAlpha = life * 0.96;
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = Math.max(1.2, width * 0.62);
-        ctx.shadowBlur = 4;
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        if (next) ctx.quadraticCurveTo(curr.x, curr.y, ex, ey);
-        else ctx.lineTo(ex, ey);
         ctx.stroke();
-        ctx.restore();
       }
     };
     for (let i = 0; i < trail.length; i++) {
@@ -365,6 +373,7 @@ export class FruitNinjaRenderer {
       }
     }
     if (runStart !== -1) renderRun(runStart, trail.length - 1);
+    ctx.restore();
   }
 
   private drawPointerReticle(
@@ -390,31 +399,33 @@ export class FruitNinjaRenderer {
     ctx.save();
     ctx.translate(x, y);
     if (ctrl.isSlashing) {
+      ctx.fillStyle = 'rgba(103, 216, 255, 0.28)';
+      drawDiamond(ctx, 0, 0, 12.5, 12.5);
+      ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.shadowColor = '#67d8ff';
-      ctx.shadowBlur = 16;
       drawDiamond(ctx, 0, 0, 6.5, 6.5);
       ctx.fill();
     } else {
       const armed = ctrl.holdMode && !ctrl.touchDown;
       const col = armed ? 'rgba(255, 201, 92, 0.85)' : 'rgba(170, 228, 255, 0.85)';
+      // four facet ticks (single path, soft halo + crisp stroke)
+      ctx.beginPath();
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        const c = Math.cos(a), s = Math.sin(a);
+        const tx = (px: number, py: number) => px * c - py * s;
+        const ty = (px: number, py: number) => px * s + py * c;
+        ctx.moveTo(tx(0, -14), ty(0, -14));
+        ctx.lineTo(tx(4, -10), ty(4, -10));
+        ctx.moveTo(tx(0, -14), ty(0, -14));
+        ctx.lineTo(tx(-4, -10), ty(-4, -10));
+      }
+      ctx.strokeStyle = 'rgba(80, 190, 255, 0.22)';
+      ctx.lineWidth = 4.2;
+      ctx.stroke();
       ctx.strokeStyle = col;
       ctx.lineWidth = 1.2;
-      ctx.shadowColor = 'rgba(80, 190, 255, 0.45)';
-      ctx.shadowBlur = 8;
-      // four facet ticks
-      for (let i = 0; i < 4; i++) {
-        ctx.save();
-        ctx.rotate((i * Math.PI) / 2);
-        ctx.beginPath();
-        ctx.moveTo(0, -14);
-        ctx.lineTo(4, -10);
-        ctx.moveTo(0, -14);
-        ctx.lineTo(-4, -10);
-        ctx.stroke();
-        ctx.restore();
-      }
-      ctx.shadowBlur = 0;
+      ctx.stroke();
       ctx.fillStyle = '#ffffff';
       drawDiamond(ctx, 0, 0, 2.6, 2.6);
       ctx.fill();
@@ -447,13 +458,14 @@ export class FruitNinjaRenderer {
     ctx.translate(target.x, target.y);
     ctx.rotate(nowMs * 0.0005);
     octagon(ctx, 0, 0, target.radius * pulse);
+    ctx.strokeStyle = 'rgba(143, 227, 255, 0.2)';
+    ctx.lineWidth = 6.5;
+    ctx.stroke();
     ctx.strokeStyle = ICE;
     ctx.lineWidth = 1.6;
-    ctx.shadowColor = 'rgba(143, 227, 255, 0.5)';
-    ctx.shadowBlur = 12;
     ctx.stroke();
     ctx.restore();
-    drawCutGem(ctx, target.x, target.y, target.radius * 0.38, ICE, { glow: 12 });
+    drawCutGem(ctx, target.x, target.y, target.radius * 0.38, ICE);
   }
 
   /* ---------------- HUD ---------------- */
@@ -475,7 +487,7 @@ export class FruitNinjaRenderer {
     ctx.clip('evenodd');
   }
 
-  /** Cards that vanished since last frame: the cut one splits, the others fade. */
+  /** Cards that vanished since last frame fade out cleanly (only the 3D fruit slices/shatters). */
   private syncCardSplits(scene: RenderScene): void {
     const prev = this.prevCards;
     const cur = this.curCards;
@@ -483,28 +495,50 @@ export class FruitNinjaRenderer {
     for (const e of scene.entities) if (e.menuAction) cur.set(e.id, e);
     for (const [id, e] of prev) {
       if (cur.has(id)) continue;
-      const cut = scene.events.find((ev) => ev.type === 'cardSliced' && ev.id === id);
-      if (cut && cut.type === 'cardSliced') this.splits.add(e, cut.dirX, cut.dirY);
-      else this.splits.fade(e);
+      this.splits.fade(e);
     }
     this.prevCards = cur;
     this.curCards = prev;
   }
 
-  /** "Taglia un cristallo per iniziare": light text just above the geode rim, slow 3 s fade in/out. */
-  private drawFooterHint(ctx: CanvasRenderingContext2D, scene: RenderScene): void {
+  /** Glowing footer hint just above the geode rim: baked once per label/dpr, blitted with pulsing alpha. */
+  private drawFooterHint(ctx: CanvasRenderingContext2D, scene: RenderScene, label: string): void {
     const { width, height, nowMs } = scene;
     const pulse = this.motion > 0 ? 0.5 - 0.5 * Math.cos((nowMs * 0.001 * Math.PI) / 3) : 1;
     const a = 0.75 * pulse;
     if (a <= 0.01) return;
+    const dpr = deviceRatio();
+    const key = `${label}|${dpr}|${fontsEpoch()}`;
+    if (!this.footerCache || this.footerCache.key !== key) {
+      const pad = 16;
+      const tmp = document.createElement('canvas');
+      const tg = tmp.getContext('2d');
+      let tw = 280;
+      if (tg) {
+        tg.font = `500 15px ${FONT_UI}`;
+        tw = measureTracked(tg, label, 0.6);
+      }
+      const w = Math.ceil(tw + pad * 2);
+      const h = 44;
+      tmp.width = Math.max(1, Math.ceil(w * dpr));
+      tmp.height = Math.max(1, Math.ceil(h * dpr));
+      const g = tmp.getContext('2d');
+      if (g) {
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.textAlign = 'center';
+        g.textBaseline = 'alphabetic';
+        g.font = `500 15px ${FONT_UI}`;
+        g.fillStyle = 'rgb(228, 216, 255)';
+        g.shadowColor = 'rgba(155, 124, 255, 0.6)';
+        g.shadowBlur = 8;
+        drawTrackedText(g, label, w * 0.5, h * 0.66, 0.6);
+      }
+      this.footerCache = { key, canvas: tmp, w, h };
+    }
+    const c = this.footerCache;
     ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    ctx.font = `500 15px ${FONT_UI}`;
-    ctx.fillStyle = `rgba(228, 216, 255, ${a})`;
-    ctx.shadowColor = `rgba(155, 124, 255, ${0.6 * a})`;
-    ctx.shadowBlur = 8;
-    drawTrackedText(ctx, 'Taglia un cristallo per iniziare', width * 0.5, height * 0.872, 0.6);
+    ctx.globalAlpha *= a;
+    ctx.drawImage(c.canvas, width * 0.5 - c.w * 0.5, height * 0.872 - c.h * 0.66, c.w, c.h);
     ctx.restore();
   }
 
@@ -512,7 +546,7 @@ export class FruitNinjaRenderer {
   private updateGeodeHud(scene: RenderScene): void {
     const { width, height, nowMs } = scene;
     const ui = this.uiScale(width, height);
-    const dpr = typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = deviceRatio();
     const key = `${width}x${height}@${dpr}`;
     if (key !== this.hudLayoutKey) {
       this.hudLayoutKey = key;
@@ -526,7 +560,8 @@ export class FruitNinjaRenderer {
     this.scoreStone.sync(scene, this.motes, this.ledger);
     this.livesRock.update(dt);
     this.scoreStone.update(dt);
-    this.pausePebble.visible = scene.hud.phase === 'playing';
+    this.pausePebble.visible = true;
+    this.pausePebble.mode = scene.hud.phase === 'playing' ? 'pause' : 'settings';
     this.pausePebble.update(dt);
   }
 
@@ -560,7 +595,13 @@ export class FruitNinjaRenderer {
     const s = this.uiScale(width, height);
 
     if (hud.phase === 'menu') {
-      this.drawFooterHint(ctx, scene);
+      this.drawFooterHint(ctx, scene, 'Taglia un cristallo per iniziare');
+      const t = scene.nowMs * 0.001;
+      const ctrl = scene.controller;
+      const hasPtr = ctrl.connected || ctrl.source === 'mouse';
+      const parX = hasPtr ? (ctrl.x - 0.5) * 2 : 0;
+      const parY = hasPtr ? (ctrl.y - 0.5) * 2 : 0;
+      this.pausePebble.draw(ctx, t, parX, parY, this.motion, { x: scene.shakeX * 0.5, y: scene.shakeY * 0.5, rotDeg: 0 });
       return;
     }
 
@@ -574,10 +615,14 @@ export class FruitNinjaRenderer {
       ctx.font = `700 ${Math.round(11 * s)}px ${FONT_UI}`;
       ctx.fillStyle = rgba(ICE, 0.75);
       drawTrackedText(ctx, `BERSAGLI COLPITI  ${hud.labHits}`, width * 0.5, 96 * s, 3 * s);
-      ctx.font = `500 ${Math.round(12.5 * s)}px ${FONT_UI}`;
-      ctx.fillStyle = 'rgba(196, 210, 235, 0.55)';
-      ctx.fillText('Rombo bianco: filtro 1€   ·   Rombo rosa: sensore grezzo   ·   Taglia la gemma per calibrare', width * 0.5, height - 40 * s);
       ctx.restore();
+      this.drawFooterHint(ctx, scene, 'Rombo bianco: filtro 1€  ·  Rombo rosa: sensore grezzo  ·  Taglia la gemma per calibrare');
+      const t = scene.nowMs * 0.001;
+      const ctrl = scene.controller;
+      const hasPtr = ctrl.connected || ctrl.source === 'mouse';
+      const parX = hasPtr ? (ctrl.x - 0.5) * 2 : 0;
+      const parY = hasPtr ? (ctrl.y - 0.5) * 2 : 0;
+      this.pausePebble.draw(ctx, t, parX, parY, this.motion, { x: scene.shakeX * 0.5, y: scene.shakeY * 0.5, rotDeg: 0 });
       return;
     }
 

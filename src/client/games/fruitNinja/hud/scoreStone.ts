@@ -1,6 +1,6 @@
 import { FloatBody, HUD_FLOATS, type Pose } from '../../../world/floatBody.js';
 import { mulberry32, type Rng } from '../../../world/random.js';
-import { deviceRatio, drawEngraved, drawSprite, FONT_SERIF, FONT_UI, hudWidth, measureTracked, renderRockSprite, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
+import { deviceRatio, drawEngraved, drawSprite, fontsEpoch, FONT_SERIF, FONT_UI, hudWidth, measureTracked, renderRockSprite, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
 import type { RenderScene } from '../renderer.js';
 import { hudActions, type HudFrame } from './hudSignals.js';
 import type { LightMotes } from './lightMotes.js';
@@ -23,6 +23,8 @@ export class ScoreStone {
   private readonly motion: number;
   private rng: Rng = mulberry32(0x5c0e);
   private sprite: RockSprite | null = null;
+  private textCanvas: HTMLCanvasElement | null = null;
+  private textKey = '';
   private x = 0; private y = 0; private w = 0; private h = 0; private ui = 1;
 
   private motes: LightMotes | null = null;
@@ -100,21 +102,36 @@ export class ScoreStone {
 
   draw(ctx: CanvasRenderingContext2D, t: number, parX: number, parY: number, motion: number, shake: Pose): void {
     if (!this.sprite || this.vis <= 0) return;
+    const scale = this.sprite.scale;
+    const glowStep = Math.round(this.glow * 12);
+    const key = `${this.score}|${this.best}|${glowStep}|${scale.toFixed(3)}|${fontsEpoch()}`;
+    if (key !== this.textKey || !this.textCanvas) {
+      this.textKey = key;
+      const cw = Math.max(1, Math.ceil(VW * scale));
+      const ch = Math.max(1, Math.ceil(VH * scale));
+      if (!this.textCanvas) this.textCanvas = document.createElement('canvas');
+      if (this.textCanvas.width !== cw) this.textCanvas.width = cw;
+      if (this.textCanvas.height !== ch) this.textCanvas.height = ch;
+      const g = this.textCanvas.getContext('2d');
+      if (g) {
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, cw, ch);
+        g.setTransform(scale, 0, 0, scale, 0, 0);
+        drawEngraved(g, 'PUNTI', 120, 33, { font: FONT_UI, size: LABEL, tracking: 4.5, lit: false });
+        const num = String(this.score);
+        g.font = `600 46px ${FONT_SERIF}`;
+        const fit = Math.min(1, 204 / Math.max(1, measureTracked(g, num, 1.5)));
+        drawEngraved(g, num, 120, 79, { font: FONT_SERIF, size: 46 * fit, tracking: 1.5 * fit, lit: true, glow: glowStep / 12 });
+        drawEngraved(g, `RECORD ${this.best}`, 120, 100, { font: FONT_UI, size: LABEL, tracking: 2, lit: false });
+      }
+    }
     const p = this.body.pose(t, parX, parY, motion);
-    const u = this.w / VW;
     ctx.save();
     ctx.globalAlpha *= this.vis;
     ctx.translate(this.x + this.w / 2 + p.x + shake.x, this.y + this.h / 2 + p.y + shake.y);
     ctx.rotate((p.rotDeg * Math.PI) / 180);
     drawSprite(ctx, this.sprite, this.w);
-    ctx.scale(u, u);
-    ctx.translate(-VW / 2, -VH / 2);
-    drawEngraved(ctx, 'PUNTI', 120, 33, { font: FONT_UI, size: LABEL, tracking: 4.5, lit: false });
-    const num = String(this.score);
-    ctx.font = `600 46px ${FONT_SERIF}`;
-    const fit = Math.min(1, 204 / Math.max(1, measureTracked(ctx, num, 1.5)));
-    drawEngraved(ctx, num, 120, 79, { font: FONT_SERIF, size: 46 * fit, tracking: 1.5 * fit, lit: true, glow: this.glow });
-    drawEngraved(ctx, `RECORD ${this.best}`, 120, 100, { font: FONT_UI, size: LABEL, tracking: 2, lit: false });
+    if (this.textCanvas) ctx.drawImage(this.textCanvas, -this.w / 2, -this.h / 2, this.w, this.h);
     ctx.restore();
   }
 }

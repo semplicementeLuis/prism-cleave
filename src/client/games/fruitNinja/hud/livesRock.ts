@@ -1,7 +1,7 @@
 import { FloatBody, HUD_FLOATS, type Pose } from '../../../world/floatBody.js';
 import { LIFE_GEMS } from '../../../world/palette.js';
 import { mulberry32, type Rng } from '../../../world/random.js';
-import { crystalPoint, deviceRatio, drawEngraved, drawSprite, FONT_SERIF, hudWidth, renderRockSprite, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
+import { crystalPoint, deviceRatio, drawEngraved, drawSprite, fontsEpoch, FONT_SERIF, hudWidth, renderRockSprite, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
 import { drawCutGem } from '../../../ui/gemCanvas.js';
 import { rgba } from '../../../ui/gemMath.js';
 import type { RenderScene } from '../renderer.js';
@@ -76,6 +76,8 @@ export class LivesRock {
   private rng: Rng = mulberry32(0x11fe);
   private classicSprite: RockSprite | null = null;
   private zenSprite: RockSprite | null = null;
+  private countdownCanvas: HTMLCanvasElement | null = null;
+  private countdownKey = '';
   private x = 0; private y = 0; private w = 0; private h = 0; private viewH = 0; private ui = 1;
 
   private gems: GemState[] = Array.from({ length: COUNT }, newGem);
@@ -285,10 +287,29 @@ export class LivesRock {
       litAlpha = Math.min(1, litAlpha + 0.4 * beat);
       s = 1 + 0.06 * beat * this.motion;
     }
+    const scale = this.zenSprite?.scale ?? 1;
+    const alphaStep = Math.round(litAlpha * 20);
+    const key = `${text}|${alphaStep}|${secs <= 10 ? 1 : 0}|${scale.toFixed(3)}|${fontsEpoch()}`;
+    const bw = 180, bh = 80;
+    if (key !== this.countdownKey || !this.countdownCanvas) {
+      this.countdownKey = key;
+      const cw = Math.max(1, Math.ceil(bw * scale));
+      const ch = Math.max(1, Math.ceil(bh * scale));
+      if (!this.countdownCanvas) this.countdownCanvas = document.createElement('canvas');
+      if (this.countdownCanvas.width !== cw) this.countdownCanvas.width = cw;
+      if (this.countdownCanvas.height !== ch) this.countdownCanvas.height = ch;
+      const g = this.countdownCanvas.getContext('2d');
+      if (g) {
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, cw, ch);
+        g.setTransform(scale, 0, 0, scale, 0, 0);
+        drawEngraved(g, text, bw * 0.5, bh * 0.5 + 14, { font: FONT_SERIF, size: 40, tracking: 2, lit: true, litAlpha: alphaStep / 20, glow: secs <= 10 ? 0.4 : 0 });
+      }
+    }
     ctx.save();
     ctx.translate(VW / 2, SOCK_Y);
     ctx.scale(s, s);
-    drawEngraved(ctx, text, 0, 14, { font: FONT_SERIF, size: 40, tracking: 2, lit: true, litAlpha, glow: secs <= 10 ? 0.4 : 0 });
+    if (this.countdownCanvas) ctx.drawImage(this.countdownCanvas, -bw * 0.5, -bh * 0.5, bw, bh);
     ctx.restore();
   }
 }

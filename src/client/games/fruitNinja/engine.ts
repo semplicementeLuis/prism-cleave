@@ -51,6 +51,58 @@ interface PendingLaunch {
   item: LaunchPlanItem;
 }
 
+export interface ClassicGameOverLayout {
+  docked: boolean;
+  cardW: number;
+  startX: number;
+  stepX: number;
+  dockLeft: number;
+  dockWidth: number;
+}
+
+/**
+ * Computes a single balanced horizontal composition for the Classic game-over
+ * screen: [RIGIOCA] [MENU]  [LEADERBOARD SLAB], keeping the leaderboard close
+ * to the two cards instead of pinned to the far right edge of wide screens.
+ */
+export function computeClassicGameOverLayout(width: number): ClassicGameOverLayout {
+  if (width < 900) {
+    const safeMargins = Math.max(40, width * 0.08);
+    const availableW = Math.max(280, width - safeMargins);
+    const gap = Math.min(32, Math.max(14, availableW * 0.03));
+    const cardW = clamp((availableW - gap) / 2, 165, 250);
+    const totalW = cardW * 2 + gap;
+    const startX = (width - totalW) * 0.5 + cardW * 0.5;
+    return {
+      docked: false,
+      cardW,
+      startX,
+      stepX: cardW + gap,
+      dockLeft: 16,
+      dockWidth: Math.max(280, width - 32),
+    };
+  }
+
+  const dockWidth = Math.round(clamp(width * 0.255, 300, 368));
+  const groupGap = Math.round(clamp(width * 0.03, 28, 46));
+  const cardGap = Math.round(clamp(width * 0.022, 18, 30));
+  const safeMargin = Math.max(36, width * 0.05);
+  const availForCards = Math.max(340, width - safeMargin * 2 - dockWidth - groupGap);
+  const cardW = Math.round(clamp((availForCards - cardGap) / 2, 165, 240));
+  const cardsTotalW = cardW * 2 + cardGap;
+  const groupTotalW = cardsTotalW + groupGap + dockWidth;
+  const groupLeft = Math.round((width - groupTotalW) * 0.5);
+
+  return {
+    docked: true,
+    cardW,
+    startX: groupLeft + cardW * 0.5,
+    stepX: cardW + cardGap,
+    dockLeft: groupLeft + cardsTotalW + groupGap,
+    dockWidth,
+  };
+}
+
 export class FruitNinjaEngine {
   private sound: SoundEngine;
   private callbacks: EngineCallbacks;
@@ -212,7 +264,7 @@ export class FruitNinjaEngine {
       anchorY: this.height * 0.8,
       vx: 0,
       vy: 0,
-      radius: clamp(minDim * 0.048, 28, 42),
+      radius: clamp(minDim * 0.038, 22, 33),
       rotX: 0.2,
       rotY: 0,
       rotZ: 0,
@@ -264,7 +316,7 @@ export class FruitNinjaEngine {
     this.maxCombo = 0;
     this.fruitsSliced = 0;
     this.elapsedPlaySec = 0;
-    this.waveTimerSec = 0.45;
+    this.waveTimerSec = 2.0;
     this.resumeSlowMoSec = 0;
     this.pacingPhase = 'breather';
     this.entities = [];
@@ -394,9 +446,9 @@ export class FruitNinjaEngine {
     this.entities = [];
     const minDim = Math.min(this.width, this.height);
     const isClassic = this.mode === 'classic';
-    const dockReserve = isClassic && this.width >= 900 ? clamp(this.width * 0.29 + 52, 360, 460) : 0;
-    const regionWidth = Math.max(320, this.width - dockReserve);
-    const { cardW, startX, stepX } = this.computeRowLayoutInRegion(2, 0, regionWidth, 250, 165, 32);
+    const { cardW, startX, stepX } = isClassic
+      ? computeClassicGameOverLayout(this.width)
+      : this.computeRowLayout(2, 250, 165, 32);
     const r = clamp(Math.min(minDim * 0.056, cardW * 0.22), 30, 46);
     const cy = this.height * 0.52;
     const now = performance.now();
@@ -1067,7 +1119,7 @@ export class FruitNinjaEngine {
       this.elapsedPlaySec += simDt;
       this.flushCombo(nowMs);
 
-      if (this.mode === 'zen') {
+      if (this.mode === 'zen' && this.elapsedPlaySec >= 1.0) {
         const prevSec = Math.ceil(this.timeLeftSec);
         this.timeLeftSec -= simDt;
         if (Math.ceil(this.timeLeftSec) !== prevSec) this.emitHud();
