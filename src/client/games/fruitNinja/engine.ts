@@ -792,7 +792,7 @@ export class FruitNinjaEngine {
         y: entity.y - 14,
         vy: -55,
         text: `+${spec.points} MELOGRANO!`,
-        color: '#fb7185',
+        color: spec.crystalPrimary,
         size: 28,
         life: 0.85,
         maxLife: 0.85,

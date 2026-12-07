@@ -10,6 +10,7 @@ import { ControllerPipeline } from '../src/client/input/controllerPipeline.js';
 import type { ControllerState } from '../src/client/input/controllerPipeline.js';
 import type { SoundEngine } from '../src/client/audio/soundEngine.js';
 import { LightMotes, motePosition } from '../src/client/games/fruitNinja/hud/lightMotes.js';
+import { isTap } from '../src/client/games/fruitNinja/hud/pausePebble.js';
 
 test('mulberry32 is deterministic per seed and stays in [0,1)', () => {
   const a = mulberry32(7), b = mulberry32(7), c = mulberry32(8);
@@ -161,4 +162,9 @@ test('engine emits lifeLost events whose sum matches lives lost, and freezes ent
     assert.equal(scene.frozenEntities.length, before);
     assert.ok(scene.entities.every((e) => e.menuAction));
   });
+});
+
+test('pause pebble only pauses on a tap, not on a swipe that crosses it', () => {
+  assert.equal(isTap({ x: 10, y: 10 }, { x: 14, y: 13 }), true);
+  assert.equal(isTap({ x: 10, y: 10 }, { x: 16, y: 10 }), false);
 });

@@ -1,5 +1,13 @@
 import type { ControllerState } from '../../input/controllerPipeline.js';
-import { buildGemGeometry, rgba, shadeHex } from '../../ui/gemMath.js';
+import { rgba, shadeHex } from '../../ui/gemMath.js';
+import { drawCutGem } from '../../ui/gemCanvas.js';
+import { motionScale, type Pose } from '../../world/floatBody.js';
+import { basaltTexture, fillTracked as drawTrackedText, FONT_SERIF, FONT_UI, measureTracked } from '../../world/rockSprite.js';
+import { LightMotes } from './hud/lightMotes.js';
+import { LivesRock } from './hud/livesRock.js';
+import { PausePebble } from './hud/pausePebble.js';
+import { ScoreLedger } from './hud/scoreLedger.js';
+import { ScoreStone } from './hud/scoreStone.js';
 import {
   menuCardMetrics,
   type CrystalShard,
@@ -38,9 +46,6 @@ export interface RenderScene {
   /** In-play entities held frozen while paused (read-only). */
   frozenEntities: FruitEntity[];
 }
-
-const FONT_SERIF = `'Cinzel', 'Trajan Pro', Georgia, serif`;
-const FONT_UI = `'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
 
 /** Life gems colour (ruby inlaid in obsidian) */
 const LIFE_GEM = '#ff3d6e';
@@ -105,24 +110,6 @@ function chamferPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
   ctx.closePath();
 }
 
-/** Elongated hexagonal plaque with pointed ends (like a cut baguette gem). */
-function plaquePath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, tip: number): void {
-  ctx.beginPath();
-  ctx.moveTo(x + tip, y);
-  ctx.lineTo(x + w - tip, y);
-  ctx.lineTo(x + w, y + h * 0.5);
-  ctx.lineTo(x + w - tip, y + h);
-  ctx.lineTo(x + tip, y + h);
-  ctx.lineTo(x, y + h * 0.5);
-  ctx.closePath();
-}
-
-function polygon(ctx: CanvasRenderingContext2D, pts: Array<[number, number]>): void {
-  ctx.beginPath();
-  pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
-  ctx.closePath();
-}
-
 function octagon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, rot = 0): void {
   ctx.beginPath();
   const start = -Math.PI / 2 + Math.PI / 8 + rot;
@@ -145,112 +132,11 @@ function drawDiamond(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: 
   ctx.closePath();
 }
 
-function drawTrackedText(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, tracking: number): number {
-  const chars = Array.from(text);
-  const widths = chars.map((ch) => ctx.measureText(ch).width);
-  const total = widths.reduce((a, b) => a + b, 0) + tracking * Math.max(0, chars.length - 1);
-  if (tracking <= 0.1) {
-    ctx.fillText(text, cx, cy);
-    return total;
-  }
-  const prevAlign = ctx.textAlign;
-  let cursor = ctx.textAlign === 'left' ? cx : ctx.textAlign === 'right' ? cx - total : cx - total * 0.5;
-  ctx.textAlign = 'left';
-  for (let i = 0; i < chars.length; i++) {
-    ctx.fillText(chars[i], cursor, cy);
-    cursor += widths[i] + tracking;
-  }
-  ctx.textAlign = prevAlign;
-  return total;
-}
-
-function measureTracked(ctx: CanvasRenderingContext2D, text: string, tracking: number): number {
-  const chars = Array.from(text);
-  return chars.reduce((s, ch) => s + ctx.measureText(ch).width, 0) + tracking * Math.max(0, chars.length - 1);
-}
-
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - clamp01(t), 3);
-const easeOutBack = (t: number) => {
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  const x = clamp01(t);
-  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
-};
-
 /* ------------------------------------------------------------------ */
 /* Gems & stone                                                        */
 /* ------------------------------------------------------------------ */
-
-/** Faceted brilliant-cut gem, same geometry as the DOM <Gem/>. */
-function drawCutGem(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  r: number,
-  color: string,
-  opts: { glow?: number; alpha?: number; sparkle?: number } = {},
-): void {
-  const geo = buildGemGeometry(cx, cy, r, 8, 0.5);
-  ctx.save();
-  ctx.globalAlpha *= opts.alpha ?? 1;
-
-  if (opts.glow && opts.glow > 0) {
-    ctx.shadowColor = rgba(color, 0.85);
-    ctx.shadowBlur = opts.glow;
-  }
-  polygon(ctx, geo.outer);
-  ctx.fillStyle = shadeHex(color, -0.35);
-  ctx.fill();
-  ctx.shadowBlur = 0;
-
-  for (const f of geo.facets) {
-    polygon(ctx, f.points);
-    ctx.fillStyle = shadeHex(color, f.shade);
-    ctx.fill();
-  }
-
-  const tg = ctx.createLinearGradient(cx - r * 0.4, cy - r * 0.5, cx + r * 0.4, cy + r * 0.5);
-  tg.addColorStop(0, shadeHex(color, 0.62));
-  tg.addColorStop(0.5, shadeHex(color, 0.12));
-  tg.addColorStop(1, shadeHex(color, -0.28));
-  polygon(ctx, geo.table);
-  ctx.fillStyle = tg;
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.26)';
-  ctx.lineWidth = Math.max(0.5, r * 0.022);
-  ctx.lineJoin = 'round';
-  for (const f of geo.facets) {
-    polygon(ctx, f.points);
-    ctx.stroke();
-  }
-  polygon(ctx, geo.outer);
-  ctx.strokeStyle = shadeHex(color, 0.55);
-  ctx.lineWidth = Math.max(0.8, r * 0.035);
-  ctx.stroke();
-
-  const sp = opts.sparkle ?? 0.85;
-  if (sp > 0.02) {
-    const sx = cx - r * 0.3;
-    const sy = cy - r * 0.32;
-    const s = r * 0.22 * (0.6 + sp * 0.6);
-    ctx.globalAlpha *= Math.min(1, sp);
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(sx, sy - s);
-    ctx.lineTo(sx + s * 0.22, sy - s * 0.22);
-    ctx.lineTo(sx + s, sy);
-    ctx.lineTo(sx + s * 0.22, sy + s * 0.22);
-    ctx.lineTo(sx, sy + s);
-    ctx.lineTo(sx - s * 0.22, sy + s * 0.22);
-    ctx.lineTo(sx - s, sy);
-    ctx.lineTo(sx - s * 0.22, sy - s * 0.22);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.restore();
-}
 
 /** Carved recess in the stone with a fine metal bezel, ready to hold a gem of radius r. */
 function drawGemSocket(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, empty: boolean): void {
@@ -312,33 +198,6 @@ function drawGemSocket(ctx: CanvasRenderingContext2D, cx: number, cy: number, r:
   ctx.restore();
 }
 
-function makeStoneTexture(): HTMLCanvasElement {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const g = c.getContext('2d');
-  if (!g) return c;
-  for (let i = 0; i < 2600; i++) {
-    const x = hash(i, 21) * size;
-    const y = hash(i, 22) * size;
-    const a = 0.015 + hash(i, 23) * 0.06;
-    g.fillStyle = hash(i, 24) > 0.35 ? `rgba(190, 210, 255, ${a})` : `rgba(0, 0, 0, ${a * 4})`;
-    g.fillRect(x, y, hash(i, 25) > 0.9 ? 2 : 1, 1);
-  }
-  g.lineCap = 'round';
-  for (let v = 0; v < 6; v++) {
-    g.strokeStyle = `rgba(170, 200, 255, ${0.025 + hash(v, 31) * 0.03})`;
-    g.lineWidth = 0.5 + hash(v, 32) * 0.9;
-    g.beginPath();
-    const y0 = hash(v, 33) * size;
-    g.moveTo(-10, y0);
-    g.bezierCurveTo(size * 0.3, y0 + (hash(v, 34) - 0.5) * 120, size * 0.7, y0 + (hash(v, 35) - 0.5) * 120, size + 10, y0 + (hash(v, 36) - 0.5) * 60);
-    g.stroke();
-  }
-  return c;
-}
-
 /* ------------------------------------------------------------------ */
 /* Renderer                                                            */
 /* ------------------------------------------------------------------ */
@@ -350,19 +209,21 @@ export class FruitNinjaRenderer {
   private glowSprites = new Map<string, HTMLCanvasElement>();
   private titleCache: { key: string; canvas: HTMLCanvasElement; w: number; h: number } | null = null;
 
-  // HUD animation memory
-  private livesPrev = -1;
-  private lifeLostAt: number[] = [];
-  private lifeSetAt: number[] = [];
-  private scorePrev = 0;
-  private scorePopAt = -9999;
-  private lastPhase = '';
+  // Geode HUD: three floating basalt fragments + the light that flies to the score
+  private readonly motion = motionScale();
+  readonly pausePebble = new PausePebble();
+  private readonly livesRock = new LivesRock(this.motion);
+  private readonly scoreStone = new ScoreStone(this.motion);
+  private readonly motes = new LightMotes();
+  private readonly ledger = new ScoreLedger();
+  private hudLayoutKey = '';
+  private hudLastMs = -1;
 
   /* ---------------- shared stone surface ---------------- */
 
   private stonePattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
     if (this.patternCache.has(ctx)) return this.patternCache.get(ctx) ?? null;
-    if (!this.stoneTex) this.stoneTex = makeStoneTexture();
+    if (!this.stoneTex) this.stoneTex = basaltTexture(256, 0x570e);
     const p = ctx.createPattern(this.stoneTex, 'repeat');
     this.patternCache.set(ctx, p);
     return p;
@@ -707,21 +568,24 @@ export class FruitNinjaRenderer {
       ctx.scale(scale, scale);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      // free text in space is made of light: no outline, a halo in the fruit's colour
+      const hex = ft.color.startsWith('#') ? ft.color : ICE;
       ctx.font = `700 ${ft.size}px ${FONT_SERIF}`;
-      ctx.lineWidth = Math.max(3, ft.size * 0.14);
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(3, 5, 12, 0.85)';
-      ctx.strokeText(ft.text, 0, 0);
-      ctx.fillStyle = ft.color;
-      ctx.shadowColor = rgba(ft.color.startsWith('#') ? ft.color : ICE, 0.5);
-      ctx.shadowBlur = 14;
+      ctx.shadowColor = rgba(hex, 0.85);
+      ctx.shadowBlur = ft.size * 0.45;
+      ctx.fillStyle = shadeHex(hex, 0.45);
+      ctx.fillText(ft.text, 0, 0);
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha *= 0.55;
+      ctx.fillStyle = '#ffffff';
       ctx.fillText(ft.text, 0, 0);
       if (ft.subtext) {
-        ctx.shadowBlur = 0;
+        ctx.globalAlpha = Math.min(1, ratio * 1.6);
         ctx.font = `700 ${Math.round(ft.size * 0.36)}px ${FONT_UI}`;
         const sy = ft.size * 0.86;
-        ctx.strokeText(ft.subtext, 0, sy);
-        ctx.fillStyle = '#e6f2ff';
+        ctx.shadowColor = rgba(hex, 0.8);
+        ctx.shadowBlur = ft.size * 0.25;
+        ctx.fillStyle = '#f4f0ff';
         drawTrackedText(ctx, ft.subtext, 0, sy, ft.size * 0.06);
       }
       ctx.restore();
@@ -1113,272 +977,6 @@ export class FruitNinjaRenderer {
     return Math.max(0.78, Math.min(1.2, Math.min(width / 1440, height / 900) * 1.05));
   }
 
-  private trackHudState(hud: GameHudSnapshot, nowMs: number): void {
-    if (hud.phase !== this.lastPhase) {
-      if (hud.phase === 'playing' && this.lastPhase !== 'paused') {
-        // fresh run: set every gem with a staggered pop
-        this.livesPrev = -1;
-        this.scorePrev = hud.score;
-      }
-      this.lastPhase = hud.phase;
-    }
-    if (this.livesPrev < 0) {
-      this.lifeSetAt = Array.from({ length: hud.maxLives }, (_, i) => nowMs + 160 + i * 110);
-      this.lifeLostAt = Array.from({ length: hud.maxLives }, () => -1);
-      this.livesPrev = hud.lives;
-    } else if (hud.lives < this.livesPrev) {
-      for (let i = hud.lives; i < this.livesPrev; i++) this.lifeLostAt[i] = nowMs;
-      this.livesPrev = hud.lives;
-    } else if (hud.lives > this.livesPrev) {
-      for (let i = this.livesPrev; i < hud.lives; i++) {
-        this.lifeSetAt[i] = nowMs + (i - this.livesPrev) * 110;
-        this.lifeLostAt[i] = -1;
-      }
-      this.livesPrev = hud.lives;
-    }
-    if (hud.score !== this.scorePrev) {
-      if (hud.score > this.scorePrev) this.scorePopAt = nowMs;
-      this.scorePrev = hud.score;
-    }
-  }
-
-  private drawPlaque(
-    ctx: CanvasRenderingContext2D,
-    cx: number,
-    y: number,
-    w: number,
-    h: number,
-    s: number,
-    accent: string,
-  ): void {
-    const x = cx - w * 0.5;
-    const tip = h * 0.5;
-
-    // fine wings extending from the pointed ends
-    const wing = 70 * s;
-    for (const dir of [-1, 1]) {
-      const x0 = cx + dir * w * 0.5;
-      const yy = y + h * 0.5;
-      const g = ctx.createLinearGradient(x0, yy, x0 + dir * wing, yy);
-      g.addColorStop(0, 'rgba(200, 225, 255, 0.32)');
-      g.addColorStop(1, 'rgba(200, 225, 255, 0)');
-      ctx.strokeStyle = g;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x0 + dir * 6 * s, yy);
-      ctx.lineTo(x0 + dir * wing, yy);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(200, 225, 255, 0.45)';
-      drawDiamond(ctx, x0 + dir * (wing * 0.45), yy, 1.8 * s, 1.8 * s);
-      ctx.fill();
-    }
-
-    plaquePath(ctx, x, y, w, h, tip);
-    this.fillStone(ctx, x, y, w, h);
-
-    // top bevel highlight + border
-    plaquePath(ctx, x + 0.5, y + 0.5, w - 1, h - 1, tip - 0.5);
-    const border = ctx.createLinearGradient(x, y, x, y + h);
-    border.addColorStop(0, 'rgba(225, 238, 255, 0.3)');
-    border.addColorStop(0.5, 'rgba(225, 238, 255, 0.08)');
-    border.addColorStop(1, rgba(accent, 0.28));
-    ctx.strokeStyle = border;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // engraved inner groove
-    const ins = 6 * s;
-    plaquePath(ctx, x + ins, y + ins, w - ins * 2, h - ins * 2, tip - ins * 0.6);
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
-    ctx.stroke();
-    plaquePath(ctx, x + ins + 0.5, y + ins + 1, w - ins * 2 - 1, h - ins * 2 - 1, tip - ins * 0.6);
-    ctx.strokeStyle = 'rgba(210, 228, 255, 0.05)';
-    ctx.stroke();
-
-    // gem studs on the tips
-    for (const dir of [-1, 1]) {
-      const px = cx + dir * (w * 0.5 - tip * 0.42);
-      ctx.fillStyle = 'rgba(200, 225, 255, 0.5)';
-      drawDiamond(ctx, px, y + h * 0.5, 2.2 * s, 3.2 * s);
-      ctx.fill();
-    }
-  }
-
-  private drawLivesPlaque(ctx: CanvasRenderingContext2D, scene: RenderScene, s: number): void {
-    const { width, hud, nowMs } = scene;
-    const gemR = 17 * s;
-    const spacing = 62 * s;
-    const h = 72 * s;
-    const w = spacing * hud.maxLives + h * 0.9;
-    const cx = width * 0.5;
-    const y = 22 * s;
-    const cy = y + h * 0.5;
-
-    this.drawPlaque(ctx, cx, y, w, h, s, LIFE_GEM);
-
-    for (let i = 0; i < hud.maxLives; i++) {
-      const gx = cx + (i - (hud.maxLives - 1) * 0.5) * spacing;
-      const alive = i < hud.lives;
-      const lostAt = this.lifeLostAt[i] ?? -1;
-      const lostT = lostAt > 0 ? (nowMs - lostAt) / 700 : 2;
-
-      drawGemSocket(ctx, gx, cy, gemR, !alive && lostT >= 1);
-
-      if (alive) {
-        const setAt = this.lifeSetAt[i] ?? 0;
-        const st = (nowMs - setAt) / 420;
-        if (st < 0) continue;
-        const pop = st < 1 ? easeOutBack(st) : 1;
-        const isLast = hud.lives === 1;
-        const beat = isLast ? 0.5 + 0.5 * Math.sin(nowMs * 0.0065) : 0;
-        // inner glow inside the recess
-        const ig = ctx.createRadialGradient(gx, cy, 0, gx, cy, gemR * 1.6);
-        ig.addColorStop(0, rgba(LIFE_GEM, 0.35 + beat * 0.25));
-        ig.addColorStop(1, rgba(LIFE_GEM, 0));
-        ctx.fillStyle = ig;
-        ctx.beginPath();
-        ctx.arc(gx, cy, gemR * 1.6, 0, Math.PI * 2);
-        ctx.fill();
-        const twinkle = 0.55 + 0.45 * Math.sin(nowMs * 0.0021 + i * 1.9);
-        drawCutGem(ctx, gx, cy, gemR * pop, LIFE_GEM, {
-          glow: 10 + beat * 16,
-          sparkle: twinkle,
-        });
-        if (st < 1) {
-          // setting flash
-          ctx.save();
-          ctx.globalAlpha = (1 - st) * 0.7;
-          ctx.fillStyle = '#ffffff';
-          octagon(ctx, gx, cy, gemR * (1 + st * 0.5));
-          ctx.fill();
-          ctx.restore();
-        }
-      } else if (lostT < 1) {
-        // gem shatters out of its setting
-        const e = easeOutCubic(lostT);
-        ctx.save();
-        ctx.globalAlpha = 1 - e;
-        drawCutGem(ctx, gx, cy, gemR * (1 + e * 0.35), LIFE_GEM, { glow: 18 * (1 - e), sparkle: 0 });
-        ctx.globalAlpha = (1 - lostT) * 0.9;
-        ctx.fillStyle = '#ffffff';
-        octagon(ctx, gx, cy, gemR * (0.6 + e * 0.9));
-        ctx.globalAlpha = (1 - lostT) * 0.45;
-        ctx.fill();
-        for (let k = 0; k < 9; k++) {
-          const a = (k / 9) * Math.PI * 2 + i;
-          const dist = gemR * (0.6 + e * (1.8 + hash(k, i) * 1.4));
-          const px = gx + Math.cos(a) * dist;
-          const py = cy + Math.sin(a) * dist + e * e * 26 * s;
-          ctx.globalAlpha = (1 - e) * 0.95;
-          ctx.fillStyle = k % 3 === 0 ? '#ffffff' : shadeHex(LIFE_GEM, 0.2);
-          ctx.save();
-          ctx.translate(px, py);
-          ctx.rotate(a + e * 4);
-          ctx.beginPath();
-          const sz = gemR * (0.16 + hash(k, i + 3) * 0.14);
-          ctx.moveTo(0, -sz);
-          ctx.lineTo(sz * 0.7, sz * 0.6);
-          ctx.lineTo(-sz * 0.7, sz * 0.5);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        }
-        ctx.restore();
-      }
-    }
-  }
-
-  private drawTimerPlaque(ctx: CanvasRenderingContext2D, scene: RenderScene, s: number): void {
-    const { width, hud, nowMs } = scene;
-    const h = 72 * s;
-    const w = 236 * s;
-    const cx = width * 0.5;
-    const y = 22 * s;
-    const secs = Math.max(0, Math.ceil(hud.timeLeftSec));
-    const urgent = secs <= 10 && hud.phase === 'playing';
-    const accent = urgent ? LIFE_GEM : '#ffc95c';
-
-    this.drawPlaque(ctx, cx, y, w, h, s, accent);
-
-    const mins = Math.floor(secs / 60);
-    const rem = String(secs % 60).padStart(2, '0');
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const pulse = urgent ? 1 + 0.06 * Math.max(0, Math.sin(nowMs * 0.0125)) : 1;
-    ctx.translate(cx, y + h * 0.47);
-    ctx.scale(pulse, pulse);
-    ctx.font = `600 ${Math.round(30 * s)}px ${FONT_SERIF}`;
-    const g = ctx.createLinearGradient(0, -16 * s, 0, 16 * s);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(1, urgent ? '#ffb3c6' : '#ffe2a6');
-    ctx.fillStyle = g;
-    ctx.shadowColor = rgba(accent, 0.55);
-    ctx.shadowBlur = 16;
-    drawTrackedText(ctx, `${mins}:${rem}`, 0, 0, 2 * s);
-    ctx.restore();
-
-    // remaining-time light channel inlaid along the base
-    const frac = Math.max(0, Math.min(1, hud.timeLeftSec / 60));
-    const chW = w - h * 1.2;
-    const chX = cx - chW * 0.5;
-    const chY = y + h - 13 * s;
-    ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-    ctx.fillRect(chX, chY, chW, 2);
-    ctx.fillStyle = 'rgba(210, 228, 255, 0.08)';
-    ctx.fillRect(chX, chY + 2, chW, 1);
-    const lw = chW * frac;
-    const lg = ctx.createLinearGradient(chX, 0, chX + chW, 0);
-    lg.addColorStop(0, rgba(accent, 0.6));
-    lg.addColorStop(1, accent);
-    ctx.fillStyle = lg;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 8;
-    ctx.fillRect(chX + (chW - lw) * 0.5, chY, lw, 2);
-    ctx.restore();
-  }
-
-  private drawScore(ctx: CanvasRenderingContext2D, scene: RenderScene, s: number): void {
-    const { hud, nowMs } = scene;
-    const x = 40 * s;
-    const best = hud.mode === 'classic' ? Math.max(hud.bestClassic, hud.score) : Math.max(hud.bestZen, hud.score);
-    const pt = (nowMs - this.scorePopAt) / 260;
-    const pop = pt < 1 ? 1 + 0.12 * (1 - easeOutCubic(pt)) : 1;
-
-    ctx.save();
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
-
-    ctx.font = `700 ${Math.round(10 * s)}px ${FONT_UI}`;
-    ctx.fillStyle = 'rgba(170, 215, 255, 0.55)';
-    drawTrackedText(ctx, 'PUNTI', x + 2, 40 * s, 3.4 * s);
-
-    const size = Math.round(52 * s);
-    ctx.translate(x, 92 * s);
-    ctx.scale(pop, pop);
-    ctx.font = `600 ${size}px ${FONT_SERIF}`;
-    const g = ctx.createLinearGradient(0, -size * 0.8, 0, 0);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(1, '#a9dcff');
-    ctx.fillStyle = g;
-    ctx.shadowColor = 'rgba(100, 190, 255, 0.4)';
-    ctx.shadowBlur = 18;
-    ctx.fillText(String(hud.score), 0, 0);
-    ctx.restore();
-
-    ctx.save();
-    const ry = 116 * s;
-    ctx.fillStyle = rgba('#ffc95c', 0.8);
-    drawDiamond(ctx, x + 4, ry - 4 * s, 3 * s, 4 * s);
-    ctx.fill();
-    ctx.font = `600 ${Math.round(11 * s)}px ${FONT_UI}`;
-    ctx.fillStyle = 'rgba(200, 214, 238, 0.55)';
-    ctx.textAlign = 'left';
-    drawTrackedText(ctx, `RECORD  ${best}`, x + 14 * s, ry, 1.8 * s);
-    ctx.restore();
-  }
-
   private drawMenuTitle(ctx: CanvasRenderingContext2D, scene: RenderScene): void {
     const { width, height, nowMs } = scene;
     const cx = width * 0.5;
@@ -1462,9 +1060,50 @@ export class FruitNinjaRenderer {
     ctx.restore();
   }
 
+  /** Lay out, sync and step the floating HUD fragments. Runs every frame, in every phase. */
+  private updateGeodeHud(scene: RenderScene): void {
+    const { width, height, nowMs } = scene;
+    const ui = this.uiScale(width, height);
+    const dpr = typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    const key = `${width}x${height}@${dpr}`;
+    if (key !== this.hudLayoutKey) {
+      this.hudLayoutKey = key;
+      this.livesRock.layout(width, height, ui);
+      this.scoreStone.layout(width, height, ui);
+      this.pausePebble.layout(width, height, ui);
+    }
+    const dt = this.hudLastMs < 0 ? 0 : Math.max(0, Math.min(0.1, (nowMs - this.hudLastMs) * 0.001));
+    this.hudLastMs = nowMs;
+    this.livesRock.sync(scene);
+    this.scoreStone.sync(scene, this.motes, this.ledger);
+    this.livesRock.update(dt);
+    this.scoreStone.update(dt);
+    this.pausePebble.update(dt);
+    this.pausePebble.visible = scene.hud.phase === 'playing';
+  }
+
+  private drawGeodeHud(ctx: CanvasRenderingContext2D, scene: RenderScene): void {
+    const { hud, nowMs, controller: ctrl } = scene;
+    const t = nowMs * 0.001;
+    const hasPtr = ctrl.connected || ctrl.source === 'mouse';
+    const parX = hasPtr ? (ctrl.x - 0.5) * 2 : 0;
+    const parY = hasPtr ? (ctrl.y - 0.5) * 2 : 0;
+    const shake: Pose = { x: scene.shakeX * 0.5, y: scene.shakeY * 0.5, rotDeg: 0 };
+    const m = this.motion;
+    this.livesRock.draw(ctx, t, parX, parY, m, shake);
+    this.scoreStone.draw(ctx, t, parX, parY, m, shake);
+    if (this.pausePebble.visible) this.pausePebble.draw(ctx, t, parX, parY, m, shake);
+    if (hud.phase === 'playing' || hud.phase === 'paused') {
+      ctx.save();
+      ctx.translate(shake.x, shake.y);
+      this.motes.draw(ctx, this.uiScale(scene.width, scene.height));
+      ctx.restore();
+    }
+  }
+
   private drawCanvasHud(ctx: CanvasRenderingContext2D, scene: RenderScene): void {
-    const { width, height, hud, nowMs } = scene;
-    this.trackHudState(hud, nowMs);
+    const { width, height, hud } = scene;
+    this.updateGeodeHud(scene);
     const s = this.uiScale(width, height);
 
     if (hud.phase === 'menu') {
@@ -1489,10 +1128,6 @@ export class FruitNinjaRenderer {
       return;
     }
 
-    if (hud.phase === 'playing' || hud.phase === 'paused') {
-      this.drawScore(ctx, scene, s);
-      if (hud.mode === 'classic') this.drawLivesPlaque(ctx, scene, s);
-      else this.drawTimerPlaque(ctx, scene, s);
-    }
+    this.drawGeodeHud(ctx, scene);
   }
 }
