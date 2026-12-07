@@ -93,7 +93,7 @@ export class FruitNinjaEngine {
   private flashes: SlashFlash[] = [];
   private trail: TrailPoint[] = [];
   private labTargets: LabTarget[] = [];
-  /** Menu plaque placement (from the card layout), handed to the DOM through the HUD snapshot. */
+  /** Menu plaque placement (from the card layout), read by the host page each frame (getMenuPlaque). */
   private plaque = { top: 0, scale: 1 };
 
   private prevBladeX = 0;
@@ -141,8 +141,9 @@ export class FruitNinjaEngine {
     this.height = h;
     const now = performance.now();
     if (this.phase === 'menu') {
+      // no emitHud: the HUD snapshot (and the phone's game state) did not change; the DOM plaque
+      // reads getMenuPlaque() in the render frame
       this.entities = relayoutCards(this.entities, this.buildMenuCards(now));
-      this.emitHud(); // the DOM plaque follows the cards
     } else if (this.phase === 'gameover') {
       this.entities = relayoutCards(this.entities, this.buildGameOverCards(now));
     } else if (this.phase === 'paused') {
@@ -180,14 +181,21 @@ export class FruitNinjaEngine {
     this.strokeSamples = [];
   }
 
+  /** Refresh the cards on screen (e.g. after the leaderboard closes) without re-creating them. */
   refreshActiveOrbs(): void {
+    const now = performance.now();
     if (this.phase === 'menu') {
-      this.setupMenu();
+      this.entities = relayoutCards(this.entities, this.buildMenuCards(now));
     } else if (this.phase === 'gameover') {
-      this.spawnGameOverOrbs();
+      this.entities = relayoutCards(this.entities, this.buildGameOverCards(now));
     } else if (this.phase === 'paused') {
-      this.spawnPauseOrbs();
+      this.entities = relayoutCards(this.entities, this.buildPauseCards(now));
     }
+  }
+
+  /** Menu only: where the DOM "Classifica" plaque goes (CSS px top, scale), from the card layout. Local, never sent. */
+  getMenuPlaque(): { top: number; scale: number } | null {
+    return this.phase === 'menu' ? this.plaque : null;
   }
 
   getHudSnapshot(): GameHudSnapshot {
@@ -204,7 +212,6 @@ export class FruitNinjaEngine {
       fruitsSliced: this.fruitsSliced,
       labHits: this.labHits,
       pacingPhase: this.pacingPhase,
-      plaque: this.phase === 'menu' ? this.plaque : undefined,
     };
   }
 

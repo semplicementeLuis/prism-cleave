@@ -35,12 +35,33 @@ export const TARGET_VIEWPORTS: ReadonlyArray<readonly [number, number]> = [
 const GAP = 12;
 /** The plaque hugs the cards from below by this much (CSS px, outside the card footprint). */
 const PLAQUE_GAP = 8;
-/** Leaderboard plaque at scale 1 (CSS px; StoneSlab with 18 + 26 px padding around two text lines). */
+/**
+ * Leaderboard plaque box at scale 1 (CSS px). Single source of truth: HostPage writes these into
+ * the plaque's `--plaque-h` / `--plaque-max-w` (fixed height, capped width), so the DOM is exactly
+ * the box the layout reserves.
+ */
 export const PLAQUE_H = 88;
-const PLAQUE_W = 380;
+export const PLAQUE_W = 380;
+/** Air between the plaque and the footer hint (CSS px). */
+const PLAQUE_FOOTER_GAP = 20;
 /** Footer light hint: alphabetic baseline at this fraction of the height (renderer.drawFooterHint). */
 export const FOOTER_Y_FRAC = 0.872;
-const FOOTER_W = 320;
+/** Footer hint text size and glow (renderer.drawFooterHint draws with these). */
+export const FOOTER_FONT_PX = 15;
+export const FOOTER_GLOW_PX = 8;
+/** The menu footer hint is drawn at most this wide (renderer scales it down if a font renders wider). */
+export const FOOTER_MAX_W = 360;
+
+/** Ink box of the footer hint (cap height + descenders + glow), from the renderer's own constants. */
+export function footerHintBox(w: number, h: number): Box {
+  const y = h * FOOTER_Y_FRAC;
+  return {
+    left: w / 2 - FOOTER_MAX_W / 2,
+    right: w / 2 + FOOTER_MAX_W / 2,
+    top: y - FOOTER_FONT_PX * 0.75 - FOOTER_GLOW_PX,
+    bottom: y + FOOTER_FONT_PX * 0.25 + FOOTER_GLOW_PX,
+  };
+}
 /** Card footprints stay above this fraction of the height: the geode rim teeth start just below. */
 const RIM_SAFE_FRAC = 0.875;
 /** Title slab float + parallax + tilt margin (CSS px). */
@@ -55,8 +76,9 @@ function growth(w: number, h: number): number {
   return clamp(Math.min(w / 1920, h / 1080), 1, 1.2);
 }
 
+/** Never below 1: the plaque text stays ≥ 14 px; short screens shrink the cards instead. */
 export function plaqueScale(w: number, h: number): number {
-  return clamp(h / 960, 0.84, 1) * growth(w, h);
+  return growth(w, h);
 }
 
 function pad(b: { x: number; y: number; w: number; h: number }, p: number): Box {
@@ -244,7 +266,7 @@ export function computeMenuLayout(w: number, h: number): MenuLayout {
   };
 
   const footerY = h * FOOTER_Y_FRAC;
-  const footer: Box = { left: w / 2 - FOOTER_W / 2, right: w / 2 + FOOTER_W / 2, top: footerY - 20, bottom: footerY + 8 };
+  const footer = footerHintBox(w, h);
   const ps = plaqueScale(w, h);
   const plaqueH = PLAQUE_H * ps;
 
@@ -255,7 +277,7 @@ export function computeMenuLayout(w: number, h: number): MenuLayout {
     radius: (cw) => clamp(Math.min(minDim * 0.06, cw * 0.22), 32, 50 * g),
     cyPref: h * 0.475,
     top: Math.max(title.bottom, pebble.bottom, tl.bottom) + GAP,
-    bottom: footer.top - GAP - plaqueH - PLAQUE_GAP,
+    bottom: footer.top - PLAQUE_FOOTER_GAP - plaqueH - PLAQUE_GAP,
   });
   const plaqueTop = fit.cards.bottom + PLAQUE_GAP;
   return {
@@ -348,6 +370,10 @@ export function relayoutCards(prev: FruitEntity[], next: FruitEntity[]): FruitEn
     e.anchorY = n.anchorY;
     e.radius = n.radius;
     e.menuCardWidth = n.menuCardWidth;
+    // labels may change on a refresh (a new record badge); same text = same cached label bake
+    e.menuTitle = n.menuTitle;
+    e.menuSubtitle = n.menuSubtitle;
+    e.menuBadge = n.menuBadge;
     return e;
   });
 }

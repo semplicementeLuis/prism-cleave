@@ -8,7 +8,7 @@ import {
 import { FEEDBACK_CALIBRATED } from '../../shared/protocol.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { FruitNinjaEngine } from '../games/fruitNinja/engine.js';
-import { gameOverDock } from '../games/fruitNinja/layout.js';
+import { gameOverDock, PLAQUE_H, PLAQUE_W } from '../games/fruitNinja/layout.js';
 import { StoneSlab, isPointInsideStoneSlab, useRockContourLayout } from '../ui/StoneSlab.js';
 import { isTap } from '../games/fruitNinja/hud/pausePebble.js';
 import { FruitNinjaRenderer } from '../games/fruitNinja/renderer.js';
@@ -46,6 +46,18 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   totalPackets: 0,
 };
 
+/** The plaque box the layout reserves (single source: layout.ts), as CSS variables. */
+const PLAQUE_SIZE_STYLE = { '--plaque-h': `${PLAQUE_H}px`, '--plaque-max-w': `${PLAQUE_W}px` } as React.CSSProperties;
+
+/** Place the menu plaque under the cards (top + scale from the engine's card layout). DOM only. */
+function applyPlaque(el: HTMLElement, p: { top: number; scale: number } | null): void {
+  if (!p) return;
+  const top = `${Math.round(p.top)}px`;
+  const scale = p.scale.toFixed(3);
+  if (el.style.top !== top) el.style.top = top;
+  if (el.style.getPropertyValue('--plaque-scale') !== scale) el.style.setProperty('--plaque-scale', scale);
+}
+
 const STORAGE_PLAYER_NAME = 'prism_cleave_player_name';
 const LEGACY_PLAYER_NAME = 'gyro_dojo_player_name';
 
@@ -63,6 +75,7 @@ export function HostPage() {
   const mouseDownRef = useRef(false);
   const rendererRef = useRef<FruitNinjaRenderer | null>(null);
   const pebbleDownRef = useRef<{ x: number; y: number } | null>(null);
+  const plaqueRef = useRef<HTMLButtonElement | null>(null);
   const dockTabletRef = useRef<HTMLElement | null>(null);
   const dockBodyRef = useRef<HTMLDivElement | null>(null);
   const modalTabletRef = useRef<HTMLDivElement | null>(null);
@@ -378,6 +391,8 @@ export function HostPage() {
         renderer.renderBackground(bgCtx, scene);
         renderer3d?.render(scene);
         renderer.renderOverlay(fgCtx, scene);
+        // the DOM plaque moves in the same frame as the cards it hugs
+        if (plaqueRef.current) applyPlaque(plaqueRef.current, engine.getMenuPlaque());
       }
       rafId = requestAnimationFrame(frame);
     };
@@ -554,12 +569,6 @@ export function HostPage() {
     };
   }, [viewportWidth, viewportHeight]);
 
-  // the plaque hugs the cards from below: top and scale come from the engine's card layout
-  const plaqueStyle = useMemo(() => {
-    const p = hud?.plaque;
-    if (!p) return undefined;
-    return { top: `${Math.round(p.top)}px`, '--plaque-scale': p.scale.toFixed(3) } as React.CSSProperties;
-  }, [hud?.plaque]);
 
   useRockContourLayout(
     dockTabletRef,
@@ -595,8 +604,12 @@ export function HostPage() {
       {!showLanding && hud?.phase === 'menu' && (
         <button
           type="button"
+          ref={(el) => {
+            plaqueRef.current = el;
+            if (el) applyPlaque(el, engineRef.current?.getMenuPlaque() ?? null);
+          }}
           className="menu-leaderboard-plaque"
-          style={plaqueStyle}
+          style={PLAQUE_SIZE_STYLE}
           onClick={() => {
             soundRef.current?.unlock();
             setShowLeaderboard(true);

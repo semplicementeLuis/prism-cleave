@@ -7,11 +7,14 @@ import {
   computeGameOverLayout,
   computeMenuLayout,
   computePauseLayout,
+  PLAQUE_H,
+  PLAQUE_W,
   relayoutCards,
   TARGET_VIEWPORTS,
   type Box,
 } from '../src/client/games/fruitNinja/layout.js';
-import type { FruitEntity, MenuAction } from '../src/client/games/fruitNinja/types.js';
+import { menuCardFootprint, menuCardRect, type FruitEntity, type GameHudSnapshot, type MenuAction } from '../src/client/games/fruitNinja/types.js';
+import fs from 'node:fs';
 import type { ControllerState } from '../src/client/input/controllerPipeline.js';
 import { buildRimTeeth } from '../src/client/world/sky.js';
 
@@ -190,4 +193,118 @@ test('HUD fragments never collide at 1024 px wide', () => {
     assertApart(score, lives, `score/lives @${h}`);
     assertApart(lives, pebble, `lives/pebble @${h}`);
   }
+});
+
+/* ---------------- fix round 1 ---------------- */
+
+type EngineInternals = { triggerGameOver(): void };
+
+/** Real geometry: the union of the engine's card footprints (as the renderer draws them, settled). */
+function entityCards(entities: FruitEntity[]): Box {
+  const b: Box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+  for (const e of entities) {
+    const r = menuCardRect(e, Number.POSITIVE_INFINITY, 1);
+    assert.ok(r, `card ${e.menuAction} has a rect`);
+    const f = menuCardFootprint(r!);
+    b.left = Math.min(b.left, f.x); b.top = Math.min(b.top, f.y);
+    b.right = Math.max(b.right, f.x + f.w); b.bottom = Math.max(b.bottom, f.y + f.h);
+  }
+  return b;
+}
+
+function assertRowMatches(entities: FruitEntity[], L: { startX: number; stepX: number; cy: number; cardW: number; radius: number }, tag: string): void {
+  entities.forEach((e, i) => {
+    assert.ok(Math.abs(e.anchorX! - (L.startX + i * L.stepX)) < 1e-6, `${tag} x[${i}]`);
+    assert.ok(Math.abs(e.anchorY! - L.cy) < 1e-6, `${tag} y[${i}]`);
+    assert.equal(e.menuCardWidth, L.cardW, `${tag} width[${i}]`);
+    assert.ok(e.radius <= L.radius + 1e-6 && e.radius >= L.radius * 0.94 - 1e-6, `${tag} radius[${i}]`);
+  });
+}
+
+test('engine cards are exactly the shared layout (menu, pause, game over; spawned and after resize)', () => {
+  withStorage(() => {
+    for (const [w, h] of TARGET_VIEWPORTS) {
+      const tag = `${w}x${h}`;
+      // spawned at this size (fresh engine) and re-laid out into it (from another size)
+      for (const from of [[w, h], [1600, 900]] as const) {
+        const engine = new FruitNinjaEngine(noopSound, { onFeedback: () => {} });
+        const at = (fn: () => void) => { engine.resize(from[0], from[1]); fn(); engine.resize(w, h); };
+        let t = 1000;
+        const step = () => engine.update(0.016, (t += 16), idle, false, false);
+
+        at(() => engine.enterMenu());
+        const menu = step().entities;
+        const M = computeMenuLayout(w, h);
+        assertRowMatches(menu, M, `${tag} menu`);
+        const real = entityCards(menu);
+        assertApart(real, M.plaque, `${tag} real cards/plaque`);
+        assertApart(real, M.title, `${tag} real cards/title`);
+        assertApart(real, M.footer, `${tag} real cards/footer`);
+        assert.equal(engine.getMenuPlaque()!.top, M.plaqueTop);
+
+        engine.startGame('classic');
+        at(() => engine.pauseGame());
+        assertRowMatches(step().entities, computePauseLayout(w, h), `${tag} pause`);
+        for (const b of computePauseLayout(w, h).hud) assertApart(entityCards(step().entities), b, `${tag} real pause/hud`);
+
+        for (const mode of ['classic', 'zen'] as const) {
+          engine.startGame(mode);
+          at(() => (engine as unknown as EngineInternals).triggerGameOver());
+          const G = computeGameOverLayout(w, h, mode === 'classic');
+          const cards = step().entities;
+          assertRowMatches(cards, G, `${tag} gameover ${mode}`);
+          if (G.dock) assertApart(entityCards(cards), G.dock, `${tag} real gameover/dock`);
+        }
+      }
+    }
+  });
+});
+
+test('menu plaque: 20 px of air above the footer hint everywhere, never scaled below 1 (text >= 14 px)', () => {
+  for (const [w, h] of TARGET_VIEWPORTS) {
+    const L = computeMenuLayout(w, h);
+    assert.ok(L.footer.top - L.plaque.bottom >= 20 - 1e-9, `${w}x${h} air ${L.footer.top - L.plaque.bottom}`);
+    assert.ok(L.plaqueScale >= 1, `${w}x${h} scale ${L.plaqueScale}`);
+    assert.ok(Math.abs(L.plaque.bottom - L.plaque.top - PLAQUE_H * L.plaqueScale) < 1e-9);
+    assert.ok(L.plaque.right - L.plaque.left <= PLAQUE_W * L.plaqueScale + 1e-9);
+  }
+  // the DOM plaque takes its box from the same constants and its text sizes fit that box
+  const host = fs.readFileSync(new URL('../src/client/pages/HostPage.tsx', import.meta.url), 'utf8');
+  assert.match(host, /'--plaque-h': `\$\{PLAQUE_H\}px`/);
+  assert.match(host, /'--plaque-max-w': `\$\{PLAQUE_W\}px`/);
+  const css = fs.readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');
+  const rule = (sel: string) => css.slice(css.indexOf(`${sel} {`), css.indexOf('}', css.indexOf(`${sel} {`)));
+  assert.match(rule('.menu-leaderboard-plaque'), /height: var\(--plaque-h/);
+  assert.match(rule('.menu-leaderboard-plaque'), /max-width: var\(--plaque-max-w/);
+  for (const sel of ['.plaque-eyebrow', '.plaque-champion', '.plaque-kbd']) {
+    const px = Number(/font-size: ([\d.]+)px/.exec(rule(sel))?.[1]);
+    assert.ok(px >= 14, `${sel} ${px}px`);
+  }
+  // fixed height: padding 18 + 26, eyebrow line 20, gap 3, champion line 18
+  const lh = (sel: string) => Number(/line-height: ([\d.]+)px/.exec(rule(sel))?.[1]);
+  assert.ok(18 + 26 + lh('.plaque-eyebrow') + 3 + lh('.plaque-champion') <= PLAQUE_H);
+});
+
+test('a menu resize sends nothing to the phone: no HUD emit, the plaque is read locally', () => {
+  withStorage(() => {
+    const sent: GameHudSnapshot[] = [];
+    const engine = new FruitNinjaEngine(noopSound, { onFeedback: () => {}, onHudChange: (h) => sent.push(h) });
+    engine.resize(1920, 1080);
+    sent.length = 0;
+    const before = engine.getMenuPlaque()!.top;
+    for (let i = 0; i < 30; i++) engine.resize(1920 - i * 20, 1080 - i * 12);
+    assert.equal(sent.length, 0);
+    assert.notEqual(engine.getMenuPlaque()!.top, before);
+    assert.ok(!('plaque' in engine.getHudSnapshot()), 'the HUD snapshot carries no layout');
+  });
+});
+
+test('closing the leaderboard (refreshActiveOrbs) keeps the cards, no re-creation', () => {
+  withStorage(() => {
+    const engine = new FruitNinjaEngine(noopSound, { onFeedback: () => {} });
+    engine.resize(1280, 720);
+    const ids = engine.update(0.016, 5000, idle, false, false).entities.map((e) => [e.id, e.spawnedAtMs]);
+    engine.refreshActiveOrbs();
+    assert.deepEqual(engine.update(0.016, 5016, idle, false, false).entities.map((e) => [e.id, e.spawnedAtMs]), ids);
+  });
 });

@@ -11,7 +11,7 @@ import { LivesRock } from './hud/livesRock.js';
 import { PausePebble } from './hud/pausePebble.js';
 import { ScoreLedger } from './hud/scoreLedger.js';
 import { ScoreStone } from './hud/scoreStone.js';
-import { computeMenuLayout, FOOTER_Y_FRAC, type MenuLayout } from './layout.js';
+import { computeMenuLayout, FOOTER_FONT_PX, FOOTER_GLOW_PX, FOOTER_MAX_W, FOOTER_Y_FRAC, type MenuLayout } from './layout.js';
 import {
   menuCardFootprint,
   menuCardRect,
@@ -514,7 +514,7 @@ export class FruitNinjaRenderer {
   }
 
   /** Glowing footer hint just above the geode rim: baked once per label/dpr, blitted with pulsing alpha. */
-  private drawFooterHint(ctx: CanvasRenderingContext2D, scene: RenderScene, label: string): void {
+  private drawFooterHint(ctx: CanvasRenderingContext2D, scene: RenderScene, label: string, maxW = Infinity): void {
     const { width, height, nowMs } = scene;
     const pulse = this.motion > 0 ? 0.5 - 0.5 * Math.cos((nowMs * 0.001 * Math.PI) / 3) : 1;
     const a = 0.75 * pulse;
@@ -527,7 +527,7 @@ export class FruitNinjaRenderer {
       const tg = tmp.getContext('2d');
       let tw = 280;
       if (tg) {
-        tg.font = `500 15px ${FONT_UI}`;
+        tg.font = `500 ${FOOTER_FONT_PX}px ${FONT_UI}`;
         tw = measureTracked(tg, label, 0.6);
       }
       const w = Math.ceil(tw + pad * 2);
@@ -539,10 +539,10 @@ export class FruitNinjaRenderer {
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         g.textAlign = 'center';
         g.textBaseline = 'alphabetic';
-        g.font = `500 15px ${FONT_UI}`;
+        g.font = `500 ${FOOTER_FONT_PX}px ${FONT_UI}`;
         g.fillStyle = 'rgb(228, 216, 255)';
         g.shadowColor = 'rgba(155, 124, 255, 0.6)';
-        g.shadowBlur = 8;
+        g.shadowBlur = FOOTER_GLOW_PX;
         drawTrackedText(g, label, w * 0.5, h * 0.66, 0.6);
       }
       this.footerCache = { key, canvas: tmp, w, h };
@@ -550,7 +550,10 @@ export class FruitNinjaRenderer {
     const c = this.footerCache;
     ctx.save();
     ctx.globalAlpha *= a;
-    ctx.drawImage(c.canvas, width * 0.5 - c.w * 0.5, height * FOOTER_Y_FRAC - c.h * 0.66, c.w, c.h);
+    // never wider than the layout reserved (scaled about the baseline if a font renders wider)
+    const k = Math.min(1, maxW / c.w);
+    const dw = c.w * k, dh = c.h * k;
+    ctx.drawImage(c.canvas, width * 0.5 - dw * 0.5, height * FOOTER_Y_FRAC - dh * 0.66, dw, dh);
     ctx.restore();
   }
 
@@ -604,7 +607,7 @@ export class FruitNinjaRenderer {
     const s = this.uiScale(width, height);
 
     if (hud.phase === 'menu') {
-      this.drawFooterHint(ctx, scene, 'Taglia un cristallo per iniziare');
+      this.drawFooterHint(ctx, scene, 'Taglia un cristallo per iniziare', FOOTER_MAX_W);
       const t = scene.nowMs * 0.001;
       const ctrl = scene.controller;
       const hasPtr = ctrl.connected || ctrl.source === 'mouse';
