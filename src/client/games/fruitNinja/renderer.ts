@@ -2,7 +2,7 @@ import type { ControllerState } from '../../input/controllerPipeline.js';
 import { rgba, shadeHex } from '../../ui/gemMath.js';
 import { drawCutGem } from '../../ui/gemCanvas.js';
 import { motionScale, type Pose } from '../../world/floatBody.js';
-import { CardSplits, drawGeodeCard, GeodeCardSprites } from '../../world/geodeCard.js';
+import { CardFades, drawGeodeCard, GeodeCardSprites } from '../../world/geodeCard.js';
 import { deviceRatio, fillTracked as drawTrackedText, fontsEpoch, FONT_SERIF, FONT_UI, measureTracked, uiScale } from '../../world/rockSprite.js';
 import { KEY_LIGHT } from '../../world/palette.js';
 import { GeodeSky } from '../../world/sky.js';
@@ -14,7 +14,7 @@ import { AudioPebble } from './hud/audioPebble.js';
 import { PausePebble } from './hud/pausePebble.js';
 import { ScoreLedger } from './hud/scoreLedger.js';
 import { ScoreStone } from './hud/scoreStone.js';
-import { computeMenuLayout, FOOTER_FONT_PX, FOOTER_GLOW_PX, FOOTER_MAX_W, FOOTER_Y_FRAC, type MenuLayout } from './layout.js';
+import { computeMenuLayout, FOOTER_FONT_PX, FOOTER_GLOW_PX, FOOTER_MAX_W, FOOTER_Y_FRAC, labHintMaxW, labInfoPx, type MenuLayout } from './layout.js';
 import {
   menuCardFootprint,
   menuCardRect,
@@ -55,7 +55,10 @@ export interface RenderScene {
   frozenEntities: FruitEntity[];
 }
 
-const ICE = '#8fe3ff';
+/** Sensor Lab (spec §4.10): white gem = filtered pointer, ruby gem = raw sensor. */
+const LAB_FILTERED = '#ffffff';
+const LAB_RAW = '#ff3d6e';
+const LAB_GRID = 'rgba(223, 232, 255, 0.06)';
 /** Reticle (spec §4.5): a small crystal cross in the key light's cold white. */
 const RETICLE_TICK = rgba(KEY_LIGHT, 0.85);
 const RETICLE_GLOW = rgba(KEY_LIGHT, 0.22);
@@ -108,10 +111,10 @@ export class FruitNinjaRenderer {
   private trailTint: TrailTintState = EMPTY_TRAIL_TINT;
   private menuLayoutCache: { w: number; h: number; L: MenuLayout } | null = null;
 
-  // Menu world: title slab, half-geode cards and their split when cut
+  // Menu world: title slab, half-geode cards and the fade of the cards that left
   private readonly title = new TitleSlab();
   private readonly cardSprites = new GeodeCardSprites();
-  private readonly splits = new CardSplits(this.motion);
+  private readonly fades = new CardFades(this.motion);
   /** Cards seen last frame (refs; a removed entity is never mutated again). */
   private prevCards = new Map<number, FruitEntity>();
   private curCards = new Map<number, FruitEntity>();
@@ -153,16 +156,16 @@ export class FruitNinjaRenderer {
     for (const entity of scene.entities) {
       if (entity.menuAction) drawGeodeCard(ctx, entity, nowMs, this.cardSprites, view);
     }
-    this.syncCardSplits(scene);
-    this.splits.step(dt);
-    if (this.splits.active) {
-      this.splits.draw(ctx, this.cardSprites);
+    this.syncCardFades(scene);
+    this.fades.step(dt);
+    if (this.fades.active) {
+      this.fades.draw(ctx, this.cardSprites);
     }
     // scene.frozenEntities (paused fruit) are 3D-only: renderer3d draws them static; no 2D layer.
 
     if (hud.phase === 'lab') {
       this.drawLabGrid(ctx, width, height);
-      for (const target of scene.labTargets) this.drawLabTarget(ctx, target, nowMs);
+      for (const target of scene.labTargets) this.drawLabTarget(ctx, target);
     }
 
     ctx.restore();
@@ -295,7 +298,7 @@ export class FruitNinjaRenderer {
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
       // free text in space is made of light: soft halo stroke in the fruit's colour (no shadowBlur)
-      const hex = ft.color.startsWith('#') ? ft.color : ICE;
+      const hex = ft.color.startsWith('#') ? ft.color : KEY_LIGHT;
       ctx.font = `700 ${ft.size}px ${FONT_SERIF}`;
       ctx.globalAlpha = alpha * 0.3;
       ctx.strokeStyle = hex;
@@ -411,12 +414,8 @@ export class FruitNinjaRenderer {
     const y = ctrl.y * height;
 
     if (showRawGhost) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(244, 114, 182, 0.7)';
-      ctx.lineWidth = 1.4;
-      drawDiamond(ctx, ctrl.rawX * width, ctrl.rawY * height, 7, 7);
-      ctx.stroke();
-      ctx.restore();
+      // the pink rhombus: the raw sensor, a small cut ruby (spec §4.10)
+      drawCutGem(ctx, ctrl.rawX * width, ctrl.rawY * height, 7, LAB_RAW, { sides: 4, alpha: 0.85 });
     }
 
     ctx.save();
@@ -458,37 +457,31 @@ export class FruitNinjaRenderer {
 
   /* ---------------- lab ---------------- */
 
+  /** A faint starlight weave (spec §4.10): plain hairlines, centred, no cyan, no motion. */
   private drawLabGrid(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+    const step = Math.max(48, Math.min(width, height) / 8);
+    const cx = width * 0.5, cy = height * 0.5;
     ctx.save();
-    ctx.strokeStyle = 'rgba(143, 227, 255, 0.1)';
+    ctx.strokeStyle = LAB_GRID;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(width * 0.5, 0);
-    ctx.lineTo(width * 0.5, height);
-    ctx.moveTo(0, height * 0.5);
-    ctx.lineTo(width, height * 0.5);
-    ctx.stroke();
-    for (const frac of [0.12, 0.25, 0.38]) {
-      octagon(ctx, width * 0.5, height * 0.5, Math.min(width, height) * frac);
-      ctx.stroke();
+    for (let x = cx - Math.ceil(cx / step) * step; x <= width; x += step) {
+      const px = Math.round(x) + 0.5;
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, height);
     }
+    for (let y = cy - Math.ceil(cy / step) * step; y <= height; y += step) {
+      const py = Math.round(y) + 0.5;
+      ctx.moveTo(0, py);
+      ctx.lineTo(width, py);
+    }
+    ctx.stroke();
     ctx.restore();
   }
 
-  private drawLabTarget(ctx: CanvasRenderingContext2D, target: LabTarget, nowMs: number): void {
-    const pulse = 1 + 0.05 * Math.sin(nowMs * 0.008);
-    ctx.save();
-    ctx.translate(target.x, target.y);
-    ctx.rotate(nowMs * 0.0005);
-    octagon(ctx, 0, 0, target.radius * pulse);
-    ctx.strokeStyle = 'rgba(143, 227, 255, 0.2)';
-    ctx.lineWidth = 6.5;
-    ctx.stroke();
-    ctx.strokeStyle = ICE;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    ctx.restore();
-    drawCutGem(ctx, target.x, target.y, target.radius * 0.38, ICE);
+  /** A lab target is a still white cut gem (an instrument: no float, no spin, no pulse). */
+  private drawLabTarget(ctx: CanvasRenderingContext2D, target: LabTarget): void {
+    drawCutGem(ctx, target.x, target.y, target.radius * 0.7, LAB_FILTERED);
   }
 
   /* ---------------- HUD ---------------- */
@@ -519,15 +512,15 @@ export class FruitNinjaRenderer {
     ctx.clip('evenodd');
   }
 
-  /** Cards that vanished since last frame fade out cleanly (only the 3D fruit slices/shatters). */
-  private syncCardSplits(scene: RenderScene): void {
+  /** Cards that vanished since last frame fade out cleanly (only the 3D fruit slices/shatters; ruling R18). */
+  private syncCardFades(scene: RenderScene): void {
     const prev = this.prevCards;
     const cur = this.curCards;
     cur.clear();
     for (const e of scene.entities) if (e.menuAction) cur.set(e.id, e);
     for (const [id, e] of prev) {
       if (cur.has(id)) continue;
-      this.splits.fade(e);
+      this.fades.fade(e);
     }
     this.prevCards = cur;
     this.curCards = prev;
@@ -647,13 +640,13 @@ export class FruitNinjaRenderer {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = `600 ${Math.round(26 * s)}px ${FONT_SERIF}`;
-      ctx.fillStyle = '#eef4ff';
+      ctx.fillStyle = KEY_LIGHT;
       drawTrackedText(ctx, 'SENSOR LAB', width * 0.5, 64 * s, 5 * s);
-      ctx.font = `700 ${Math.round(11 * s)}px ${FONT_UI}`;
-      ctx.fillStyle = rgba(ICE, 0.75);
-      drawTrackedText(ctx, `BERSAGLI COLPITI  ${hud.labHits}`, width * 0.5, 96 * s, 3 * s);
+      ctx.font = `700 ${labInfoPx(s)}px ${FONT_UI}`;
+      ctx.fillStyle = rgba(KEY_LIGHT, 0.78);
+      drawTrackedText(ctx, `BERSAGLI COLPITI  ${hud.labHits}`, width * 0.5, 98 * s, 3 * s);
       ctx.restore();
-      this.drawFooterHint(ctx, scene, 'Rombo bianco: filtro 1€  ·  Rombo rosa: sensore grezzo  ·  Taglia la gemma per calibrare');
+      this.drawFooterHint(ctx, scene, 'Rombo bianco: filtro 1€  ·  Rombo rosa: sensore grezzo  ·  Taglia la gemma per calibrare', labHintMaxW(width));
       const t = scene.nowMs * 0.001;
       const ctrl = scene.controller;
       const hasPtr = ctrl.connected || ctrl.source === 'mouse';

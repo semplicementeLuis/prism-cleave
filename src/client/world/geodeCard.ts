@@ -25,9 +25,6 @@ const CARD_PARALLAX = 0.4;
 /** Information text floor (spec §2: ≥ 14 px at 1080p), kept on every card width. */
 const MIN_INFO_PX = 14.5;
 
-const SPLIT_SEC = 0.6;
-const SPLIT_DRIFT_PX = 60;
-const SPLIT_SPIN_DEG = 25;
 const FADE_SEC = 0.3;
 const REDUCED_FADE_SEC = 0.2;
 
@@ -472,32 +469,21 @@ export function drawGeodeCard(
   ctx.restore();
 }
 
-interface Piece { e: FruitEntity; w: number; h: number; x: number; y: number; hover: number; nx: number; ny: number; side: number; age: number; life: number }
+interface Piece { e: FruitEntity; w: number; h: number; x: number; y: number; hover: number; age: number; life: number }
 
-/** A cut card splitting in two along the cut, and the other cards of the transition fading out. */
-export class CardSplits {
+/** Cards that left in a transition fade out in place (the cut card no longer splits: ruling R18). */
+export class CardFades {
   private pieces: Piece[] = [];
   constructor(private readonly motion = 1) {}
 
   get active(): boolean { return this.pieces.length > 0; }
 
-  add(entity: FruitEntity, dirX: number, dirY: number): void {
-    const len = Math.hypot(dirX, dirY) || 1;
-    const nx = -dirY / len, ny = dirX / len;
-    if (this.motion <= 0) { this.push(entity, 0, 0, 0, REDUCED_FADE_SEC); return; }
-    this.push(entity, nx, ny, 1, SPLIT_SEC);
-    this.push(entity, nx, ny, -1, SPLIT_SEC);
-  }
-
-  /** A card that left in the same transition without being cut: plain fade. */
-  fade(entity: FruitEntity): void {
-    this.push(entity, 0, 0, 0, this.motion <= 0 ? REDUCED_FADE_SEC : FADE_SEC);
-  }
-
-  private push(e: FruitEntity, nx: number, ny: number, side: number, life: number): void {
+  /** A card that left in the transition: plain fade. */
+  fade(e: FruitEntity): void {
     const r = geodeCardRect(e, Number.POSITIVE_INFINITY, 1);
     if (!r) return;
-    this.pieces.push({ e, w: r.w, h: r.h, x: r.x + r.w / 2, y: r.y + r.h * CARD_FRUIT_FRAC, hover: e.hoverAmount ?? 0, nx, ny, side, age: 0, life });
+    const life = this.motion <= 0 ? REDUCED_FADE_SEC : FADE_SEC;
+    this.pieces.push({ e, w: r.w, h: r.h, x: r.x + r.w / 2, y: r.y + r.h * CARD_FRUIT_FRAC, hover: e.hoverAmount ?? 0, age: 0, life });
   }
 
   step(dtSec: number): void {
@@ -509,26 +495,11 @@ export class CardSplits {
   draw(ctx: CanvasRenderingContext2D, sprites: GeodeCardSprites): void {
     const dpr = deviceRatio();
     for (const p of this.pieces) {
-      const k = p.age / p.life;
       ctx.save();
-      ctx.globalAlpha *= Math.max(0, 1 - k) ** (p.side ? 1.4 : 1);
-      const drift = p.side * SPLIT_DRIFT_PX * p.age;
-      ctx.translate(p.x + p.nx * drift, p.y + p.ny * drift);
-      if (p.side) ctx.rotate((p.side * SPLIT_SPIN_DEG * p.age * Math.PI) / 180);
+      ctx.globalAlpha *= Math.max(0, 1 - p.age / p.life);
+      ctx.translate(p.x, p.y);
       const s = 1 + CARD_HOVER_SCALE * p.hover;
       ctx.scale(s, s);
-      if (p.side) {
-        // keep the half on this side of the cut line (through the cavity centre, along the blade)
-        const L = Math.max(p.w, p.h) * 2;
-        const dx = p.ny, dy = -p.nx; // cut direction
-        ctx.beginPath();
-        ctx.moveTo(-dx * L, -dy * L);
-        ctx.lineTo(dx * L, dy * L);
-        ctx.lineTo(dx * L + p.nx * p.side * L, dy * L + p.ny * p.side * L);
-        ctx.lineTo(-dx * L + p.nx * p.side * L, -dy * L + p.ny * p.side * L);
-        ctx.closePath();
-        ctx.clip();
-      }
       paintCard(ctx, sprites, p.e, p.w, p.h, p.hover, dpr);
       ctx.restore();
     }

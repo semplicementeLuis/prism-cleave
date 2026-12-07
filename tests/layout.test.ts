@@ -7,6 +7,9 @@ import {
   computeGameOverLayout,
   computeMenuLayout,
   computePauseLayout,
+  FOOTER_FONT_PX,
+  labHintMaxW,
+  labInfoPx,
   PLAQUE_H,
   PLAQUE_W,
   relayoutCards,
@@ -373,4 +376,43 @@ test('pause and game over: the audio pebble keeps clear of the HUD, cards, dock 
       }
     }
   }
+});
+
+test('Sensor Lab info text is >= 14 px at every target viewport (uiScale floor 0.78 included)', () => {
+  for (const s of [0.78, 0.9, 1, 1.2]) assert.ok(labInfoPx(s) >= 14, `labInfoPx(${s})=${labInfoPx(s)}`);
+  assert.ok(labInfoPx(1.2) >= 15, 'grows with the ui scale at 1080p and up');
+});
+
+test('Sensor Lab footer hint is width-capped and never squeezed below 14 px for its ~700 px label', () => {
+  for (const [w] of TARGET_VIEWPORTS) {
+    const maxW = labHintMaxW(w);
+    assert.ok(maxW <= w * 0.84 + 1e-9, `fits inside ${w}`);
+    assert.ok(maxW <= 760, 'capped');
+    // the drawn hint scales by min(1, maxW / bakedW): the long lab label bakes at about 720 px
+    assert.ok(FOOTER_FONT_PX * Math.min(1, maxW / 720) >= 14, `legible at ${w}`);
+  }
+  assert.equal(labHintMaxW(3440), 760);
+});
+
+test('leaderboard dock and modal: information text is >= 14 px with alpha >= 0.6 (eyebrow and TU tag are ornament)', () => {
+  const css = fs.readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');
+  const lb = css.slice(css.indexOf('CARVED BASALT STONE LEADERBOARD'));
+  const rule = (sel: string) => {
+    const a = lb.indexOf(`\n${sel} {`);
+    assert.ok(a >= 0, `missing ${sel}`);
+    return lb.slice(a, lb.indexOf('}', a));
+  };
+  const px = (sel: string) => Number(/font-size: ([\d.]+)px/.exec(rule(sel))?.[1]);
+  const info = [
+    '.dock-save-label', '.dock-save-summary', '.record-save-btn', '.record-saved-badge', '.record-save-error',
+    '.leaderboard-empty', '.rank-badge-std', '.leaderboard-name', '.leaderboard-meta', '.leaderboard-score span',
+    '.leaderboard-footer', '.leaderboard-refresh-btn',
+  ];
+  for (const sel of info) {
+    assert.ok(px(sel) >= 14, `${sel} ${px(sel)}px`);
+    const a = /color: rgba\([^)]*,\s*([\d.]+)\)/.exec(rule(sel))?.[1];
+    if (a !== undefined) assert.ok(Number(a) >= 0.6, `${sel} alpha ${a}`);
+  }
+  assert.ok(px('.dock-save-summary strong') >= 15, 'own score');
+  assert.ok(px('.record-name-input') >= 15, 'name input');
 });

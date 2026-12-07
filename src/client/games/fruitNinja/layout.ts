@@ -53,6 +53,17 @@ export const FOOTER_GLOW_PX = 8;
 /** The menu footer hint is drawn at most this wide (renderer scales it down if a font renders wider). */
 export const FOOTER_MAX_W = 360;
 
+/** Sensor Lab footer hint: its label is long, so it gets its own cap (the lab has no cards under it). */
+export const LAB_HINT_MAX_W = 760;
+export function labHintMaxW(w: number): number {
+  return Math.min(LAB_HINT_MAX_W, w * 0.84);
+}
+
+/** Sensor Lab information line ("BERSAGLI COLPITI"): >= 14 px whatever the ui scale. */
+export function labInfoPx(uiScale: number): number {
+  return Math.max(14, Math.round(13 * uiScale));
+}
+
 /** Ink box of the footer hint (cap height + descenders + glow), from the renderer's own constants. */
 export function footerHintBox(w: number, h: number): Box {
   const y = h * FOOTER_Y_FRAC;
