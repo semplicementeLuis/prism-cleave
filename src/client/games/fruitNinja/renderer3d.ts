@@ -8,6 +8,11 @@ interface LoadedAssetPack {
   shards: THREE.Object3D[];
 }
 
+/** Meteorite bomb: outer iron, core, and the orange glow of its cracks (spec §4.4). */
+const BOMB = { outer: 0x14110f, core: 0x2a1206, emissive: 0xff8a3d };
+const EXPOSURE = 1.04;
+const EXPOSURE_PAUSED = 0.8;
+
 const ALL_KINDS: FruitKind[] = ['watermelon', 'banana', 'orange', 'pomegranate', 'bomb'];
 
 /**
@@ -50,7 +55,7 @@ export class Fruit3DRenderer {
     });
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.toneMappingExposure = EXPOSURE;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
@@ -64,20 +69,20 @@ export class Fruit3DRenderer {
     this.envRT = this.buildStudioEnvironment();
     this.scene.environment = this.envRT.texture;
 
-    // Crystal Vault 3-point + jewel accent lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0xc7d2fe, 0x05070e, 0.42);
+    // Geode world rig: cold key star (top-left), its soft rim reflection, violet fill from the geode below
+    this.hemiLight = new THREE.HemisphereLight(0xc7d2fe, 0x1a1030, 0.42);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xffffff, 1.95);
+    this.keyLight = new THREE.DirectionalLight(0xdfe8ff, 1.95);
     this.keyLight.position.set(-420, 520, 680);
     this.scene.add(this.keyLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x38bdf8, 2.0);
+    this.rimLight = new THREE.DirectionalLight(0xcfe0ff, 1.2);
     this.rimLight.position.set(480, 340, -420);
     this.scene.add(this.rimLight);
 
-    this.accentLight = new THREE.PointLight(0xd946ef, 1.25, 2200, 1.4);
-    this.accentLight.position.set(0, -180, 520);
+    this.accentLight = new THREE.PointLight(0x7b5cff, 1.25, 2200, 1.4);
+    this.accentLight.position.set(0, -420, 420);
     this.scene.add(this.accentLight);
 
     this.loadAllAssets();
@@ -194,12 +199,13 @@ export class Fruit3DRenderer {
         const isBomb = kind === 'bomb';
         const isMagma = isBomb && std.emissive && std.emissive.r > 0.3;
 
+        // the bomb: a dark iron meteorite whose core glows with its own warm light
         if (isMagma) {
           return new THREE.MeshStandardMaterial({
-            color: 0xff1a05,
-            emissive: new THREE.Color(0xff2200),
-            emissiveIntensity: 3.4,
-            roughness: 0.12,
+            color: BOMB.core,
+            emissive: new THREE.Color(BOMB.emissive),
+            emissiveIntensity: 1.4,
+            roughness: 0.35,
             flatShading: true,
           });
         }
@@ -209,7 +215,7 @@ export class Fruit3DRenderer {
           banana: { outer: 0xffaa00, core: 0xffcc00, emissive: 0xc26d00 },
           orange: { outer: 0xff4800, core: 0xff6b00, emissive: 0xc22b00 },
           pomegranate: { outer: 0xd90036, core: 0xff004c, emissive: 0x8f0024 },
-          bomb: { outer: 0x0a0b12, core: 0x11121c, emissive: 0x220408 },
+          bomb: BOMB,
         };
         const pal = jewelPalette[kind];
 
@@ -231,21 +237,22 @@ export class Fruit3DRenderer {
         const phys = new THREE.MeshPhysicalMaterial({
           color: baseCol,
           map: std.map ?? null,
-          roughness: isBomb ? 0.14 : 0.065,
-          metalness: isBomb ? 0.55 : 0.34,
+          roughness: isBomb ? 0.38 : 0.065,
+          metalness: isBomb ? 0.6 : 0.34,
           ior: 1.76,
-          clearcoat: 1.0,
+          clearcoat: isBomb ? 0.3 : 1.0,
           clearcoatRoughness: 0.03,
-          iridescence: isBomb ? 0.15 : 0.28,
+          iridescence: isBomb ? 0 : 0.28,
           iridescenceIOR: 1.48,
           iridescenceThicknessRange: [160, 380],
-          envMapIntensity: isBomb ? 1.5 : 1.75,
+          envMapIntensity: isBomb ? 0.9 : 1.75,
           transparent: !isBomb,
           opacity: isBomb ? 1.0 : isShard ? 0.92 : 0.9,
           side: THREE.DoubleSide,
           flatShading: true,
           emissive: emCol,
-          emissiveIntensity: isBomb ? 0.18 : isShard ? 0.42 : 0.26,
+          // bomb iron only catches a faint warm cast from its own core
+          emissiveIntensity: isBomb ? 0.05 : isShard ? 0.42 : 0.26,
         });
         if (phys.map) {
           phys.color.setHex(0x66ff9e);
@@ -306,9 +313,12 @@ export class Fruit3DRenderer {
 
     const { shakeX, shakeY } = sceneData;
 
-    // 1. Sync Whole Crystal Fruits & Menu Orbs
+    // time stops in pause: frozen fruit stay in place, the world dims and loses saturation
+    this.renderer.toneMappingExposure = sceneData.hud.phase === 'paused' ? EXPOSURE_PAUSED : EXPOSURE;
+
+    // 1. Sync Whole Crystal Fruits & Menu Orbs (+ fruit held frozen while paused, drawn static)
     const activeWholeIds = new Set<number>();
-    for (const e of sceneData.entities) {
+    for (const list of [sceneData.entities, sceneData.frozenEntities]) for (const e of list) {
       activeWholeIds.add(e.id);
       const pack = this.assets.get(e.kind);
       if (!pack) continue;

@@ -2,7 +2,8 @@ import type { ControllerState } from '../../input/controllerPipeline.js';
 import { rgba, shadeHex } from '../../ui/gemMath.js';
 import { drawCutGem } from '../../ui/gemCanvas.js';
 import { motionScale, type Pose } from '../../world/floatBody.js';
-import { basaltTexture, fillTracked as drawTrackedText, FONT_SERIF, FONT_UI, measureTracked } from '../../world/rockSprite.js';
+import { basaltTexture, deviceRatio, fillTracked as drawTrackedText, FONT_SERIF, FONT_UI, measureTracked } from '../../world/rockSprite.js';
+import { GeodeSky } from '../../world/sky.js';
 import { LightMotes } from './hud/lightMotes.js';
 import { LivesRock } from './hud/livesRock.js';
 import { PausePebble } from './hud/pausePebble.js';
@@ -50,47 +51,6 @@ export interface RenderScene {
 /** Life gems colour (ruby inlaid in obsidian) */
 const LIFE_GEM = '#ff3d6e';
 const ICE = '#8fe3ff';
-
-/* ------------------------------------------------------------------ */
-/* Deterministic pseudo random                                         */
-/* ------------------------------------------------------------------ */
-
-function hash(i: number, salt: number): number {
-  const s = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453;
-  return s - Math.floor(s);
-}
-
-interface Mote {
-  x: number;
-  y: number;
-  speed: number;
-  size: number;
-  phase: number;
-  alpha: number;
-  sway: number;
-  hue: number;
-  glint: boolean;
-}
-
-const MOTE_HUES = ['#cfeeff', '#8fe3ff', '#b9c8ff', '#e6f6ff', '#c7b6ff'];
-
-function buildMotes(count: number, salt: number, size: [number, number], alpha: [number, number], speed: [number, number]): Mote[] {
-  return Array.from({ length: count }, (_, i) => ({
-    x: hash(i, salt),
-    y: hash(i, salt + 1.7),
-    speed: speed[0] + hash(i, salt + 3.1) * (speed[1] - speed[0]),
-    size: size[0] + hash(i, salt + 4.9) * (size[1] - size[0]),
-    phase: hash(i, salt + 6.3) * Math.PI * 2,
-    alpha: alpha[0] + hash(i, salt + 8.2) * (alpha[1] - alpha[0]),
-    sway: 6 + hash(i, salt + 9.4) * 18,
-    hue: Math.floor(hash(i, salt + 11.1) * MOTE_HUES.length),
-    glint: hash(i, salt + 13.7) > 0.72,
-  }));
-}
-
-const MOTES_FAR = buildMotes(70, 1, [0.6, 1.4], [0.18, 0.42], [0.003, 0.007]);
-const MOTES_MID = buildMotes(34, 2, [1.6, 2.8], [0.22, 0.5], [0.006, 0.012]);
-const MOTES_NEAR = buildMotes(12, 3, [3.0, 5.2], [0.25, 0.5], [0.011, 0.02]);
 
 /* ------------------------------------------------------------------ */
 /* Path helpers                                                        */
@@ -203,14 +163,13 @@ function drawGemSocket(ctx: CanvasRenderingContext2D, cx: number, cy: number, r:
 /* ------------------------------------------------------------------ */
 
 export class FruitNinjaRenderer {
-  private bgCache = new Map<string, HTMLCanvasElement>();
   private stoneTex: HTMLCanvasElement | null = null;
   private patternCache = new WeakMap<CanvasRenderingContext2D, CanvasPattern | null>();
-  private glowSprites = new Map<string, HTMLCanvasElement>();
   private titleCache: { key: string; canvas: HTMLCanvasElement; w: number; h: number } | null = null;
 
   // Geode HUD: three floating basalt fragments + the light that flies to the score
   private readonly motion = motionScale();
+  private readonly sky = new GeodeSky();
   readonly pausePebble = new PausePebble();
   private readonly livesRock = new LivesRock(this.motion);
   private readonly scoreStone = new ScoreStone(this.motion);
@@ -264,171 +223,7 @@ export class FruitNinjaRenderer {
     }
   }
 
-  private glowSprite(color: string): HTMLCanvasElement {
-    const cached = this.glowSprites.get(color);
-    if (cached) return cached;
-    const s = 64;
-    const c = document.createElement('canvas');
-    c.width = s;
-    c.height = s;
-    const g = c.getContext('2d');
-    if (g) {
-      const grad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-      grad.addColorStop(0, rgba(color, 0.9));
-      grad.addColorStop(0.25, rgba(color, 0.32));
-      grad.addColorStop(1, rgba(color, 0));
-      g.fillStyle = grad;
-      g.fillRect(0, 0, s, s);
-    }
-    this.glowSprites.set(color, c);
-    return c;
-  }
-
-  /* ---------------- background: the luminous void ---------------- */
-
-  private ensureBackground(width: number, height: number): HTMLCanvasElement {
-    const key = `${width}x${height}`;
-    const existing = this.bgCache.get(key);
-    if (existing) return existing;
-    if (this.bgCache.size > 4) this.bgCache.clear();
-
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.floor(width));
-    c.height = Math.max(1, Math.floor(height));
-    const g = c.getContext('2d');
-    if (g) {
-      const maxDim = Math.max(width, height);
-      const base = g.createRadialGradient(width * 0.5, height * 0.42, 0, width * 0.5, height * 0.5, maxDim * 0.78);
-      base.addColorStop(0, '#0c1528');
-      base.addColorStop(0.38, '#070c18');
-      base.addColorStop(0.75, '#04060d');
-      base.addColorStop(1, '#020307');
-      g.fillStyle = base;
-      g.fillRect(0, 0, width, height);
-
-      const vig = g.createRadialGradient(width * 0.5, height * 0.5, maxDim * 0.3, width * 0.5, height * 0.5, maxDim * 0.8);
-      vig.addColorStop(0, 'rgba(0,0,0,0)');
-      vig.addColorStop(1, 'rgba(0,0,0,0.55)');
-      g.fillStyle = vig;
-      g.fillRect(0, 0, width, height);
-    }
-    this.bgCache.set(key, c);
-    return c;
-  }
-
-  private drawNebula(ctx: CanvasRenderingContext2D, width: number, height: number, t: number, strength: number): void {
-    const maxDim = Math.max(width, height);
-    const blobs: Array<{ rgb: string; a: number; x: number; y: number; r: number }> = [
-      { rgb: '70, 120, 255', a: 0.085, x: 0.28 + Math.sin(t * 0.05) * 0.06, y: 0.34 + Math.cos(t * 0.041) * 0.05, r: 0.55 },
-      { rgb: '150, 100, 255', a: 0.055, x: 0.74 + Math.cos(t * 0.037) * 0.06, y: 0.58 + Math.sin(t * 0.046) * 0.05, r: 0.5 },
-      { rgb: '40, 205, 230', a: 0.05, x: 0.5 + Math.sin(t * 0.03) * 0.1, y: 1.02, r: 0.5 },
-    ];
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (const b of blobs) {
-      const gx = b.x * width;
-      const gy = b.y * height;
-      const gr = b.r * maxDim;
-      const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr);
-      grad.addColorStop(0, `rgba(${b.rgb}, ${b.a * strength})`);
-      grad.addColorStop(0.5, `rgba(${b.rgb}, ${b.a * 0.35 * strength})`);
-      grad.addColorStop(1, `rgba(${b.rgb}, 0)`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
-    }
-    ctx.restore();
-  }
-
-  private drawLightShafts(ctx: CanvasRenderingContext2D, width: number, height: number, t: number, strength: number): void {
-    if (strength <= 0.01) return;
-    const ox = width * 0.5;
-    const oy = -height * 0.22;
-    const shafts = [
-      { a: -0.34, w: 0.05, alpha: 0.04, f: 0.11 },
-      { a: -0.12, w: 0.035, alpha: 0.05, f: 0.07 },
-      { a: 0.05, w: 0.06, alpha: 0.035, f: 0.09 },
-      { a: 0.24, w: 0.03, alpha: 0.045, f: 0.13 },
-      { a: 0.4, w: 0.045, alpha: 0.03, f: 0.06 },
-    ];
-    const len = height * 1.25;
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (const s of shafts) {
-      const ang = Math.PI / 2 + s.a + Math.sin(t * s.f + s.a * 10) * 0.035;
-      const breathe = 0.6 + 0.4 * Math.sin(t * s.f * 2.3 + s.a * 7);
-      const a0 = ang - s.w * 0.5;
-      const a1 = ang + s.w * 0.5;
-      const grad = ctx.createLinearGradient(ox, oy, ox + Math.cos(ang) * len, oy + Math.sin(ang) * len);
-      grad.addColorStop(0, `rgba(160, 215, 255, ${s.alpha * breathe * strength})`);
-      grad.addColorStop(0.55, `rgba(140, 190, 255, ${s.alpha * 0.4 * breathe * strength})`);
-      grad.addColorStop(1, 'rgba(140, 190, 255, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(ox, oy);
-      ctx.lineTo(ox + Math.cos(a0) * len, oy + Math.sin(a0) * len);
-      ctx.lineTo(ox + Math.cos(a1) * len, oy + Math.sin(a1) * len);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  private drawMoteLayer(
-    ctx: CanvasRenderingContext2D,
-    motes: Mote[],
-    depth: 0 | 1 | 2,
-    width: number,
-    height: number,
-    t: number,
-    parX: number,
-    parY: number,
-    strength: number,
-  ): void {
-    const par = [6, 16, 34][depth];
-    ctx.save();
-    for (const m of motes) {
-      const yp = (m.y - t * m.speed) % 1;
-      const y = (yp < 0 ? yp + 1 : yp) * (height + 40) - 20 - parY * par;
-      const x = m.x * width + Math.sin(t * 0.32 + m.phase) * m.sway - parX * par;
-      const tw = 0.5 + 0.5 * Math.sin(t * (0.9 + depth * 0.35) + m.phase * 3.1);
-      const edge = Math.min(1, (y + 20) / (height * 0.18), (height + 20 - y) / (height * 0.12));
-      const a = m.alpha * (0.45 + 0.55 * tw) * Math.max(0, edge) * strength;
-      if (a <= 0.01) continue;
-      const hue = MOTE_HUES[m.hue];
-      ctx.globalAlpha = a;
-      if (depth === 0) {
-        ctx.fillStyle = hue;
-        ctx.fillRect(x, y, m.size, m.size);
-        continue;
-      }
-      if (depth === 2) {
-        const gs = m.size * 7;
-        ctx.globalAlpha = a * 0.5;
-        ctx.drawImage(this.glowSprite(hue), x - gs / 2, y - gs / 2, gs, gs);
-        ctx.globalAlpha = a;
-      }
-      ctx.fillStyle = hue;
-      drawDiamond(ctx, x, y, m.size * 0.62, m.size);
-      ctx.fill();
-
-      if (m.glint && tw > 0.93) {
-        const k = (tw - 0.93) / 0.07;
-        const fl = m.size * (4 + depth * 3) * k;
-        ctx.globalAlpha = a * k;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 0.8;
-        ctx.beginPath();
-        ctx.moveTo(x - fl, y);
-        ctx.lineTo(x + fl, y);
-        ctx.moveTo(x, y - fl);
-        ctx.lineTo(x, y + fl);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
-  }
-
-  /** Layer 1 (BEHIND Three.js 3D WebGL canvas): the luminous void + carved cards */
+  /** Layer 1 (BEHIND Three.js 3D WebGL canvas): the geode sky + carved cards */
   renderBackground(ctx: CanvasRenderingContext2D, scene: RenderScene): void {
     const { width, height, nowMs, hud } = scene;
     const t = nowMs * 0.001;
@@ -436,24 +231,17 @@ export class FruitNinjaRenderer {
     ctx.save();
     ctx.translate(scene.shakeX, scene.shakeY);
 
-    ctx.drawImage(this.ensureBackground(width, height), 0, 0, width, height);
-
-    const calm = hud.phase === 'menu' || hud.phase === 'gameover' || hud.phase === 'paused';
-    const playing = hud.phase === 'playing';
-    this.drawNebula(ctx, width, height, t, playing ? 0.7 : 1);
-    this.drawLightShafts(ctx, width, height, t, calm ? 1 : 0.25);
-
     const ctrl = scene.controller;
     const hasPtr = ctrl.connected || ctrl.source === 'mouse';
-    const parX = hasPtr ? ctrl.x - 0.5 : 0;
-    const parY = hasPtr ? ctrl.y - 0.5 : 0;
-    const moteStrength = playing ? 0.55 : 1;
-    this.drawMoteLayer(ctx, MOTES_FAR, 0, width, height, t, parX, parY, moteStrength);
-    this.drawMoteLayer(ctx, MOTES_MID, 1, width, height, t, parX, parY, moteStrength);
-    this.drawMoteLayer(ctx, MOTES_NEAR, 2, width, height, t, parX, parY, moteStrength * (playing ? 0.6 : 1));
+    const parX = hasPtr ? (ctrl.x - 0.5) * 2 : 0;
+    const parY = hasPtr ? (ctrl.y - 0.5) * 2 : 0;
+    const calm = hud.phase !== 'playing' && hud.phase !== 'paused';
+    this.sky.resize(width, height, deviceRatio());
+    this.sky.draw(ctx, t, parX, parY, this.motion, calm);
 
+    // time stops: the world darkens behind the frozen fruit
     if (hud.phase === 'paused' || hud.phase === 'gameover') {
-      ctx.fillStyle = hud.phase === 'paused' ? 'rgba(2, 4, 10, 0.5)' : 'rgba(2, 4, 10, 0.28)';
+      ctx.fillStyle = hud.phase === 'paused' ? 'rgba(2, 4, 10, 0.45)' : 'rgba(2, 4, 10, 0.28)';
       ctx.fillRect(-30, -30, width + 60, height + 60);
     }
 
@@ -462,6 +250,7 @@ export class FruitNinjaRenderer {
       if (entity.menuCardWidth) this.drawMenuCard(ctx, entity, nowMs, width);
       else this.drawCompactOrb(ctx, entity, nowMs);
     }
+    // scene.frozenEntities (paused fruit) are 3D-only: renderer3d draws them static; no 2D layer.
 
     if (hud.phase === 'lab') {
       this.drawLabGrid(ctx, width, height);

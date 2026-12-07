@@ -643,7 +643,7 @@ export class FruitNinjaEngine {
           vx: Math.cos(a) * spd,
           vy: Math.sin(a) * spd,
           radius: 4 + Math.random() * 7,
-          color: i % 2 === 0 ? '#f97316' : '#fef08a',
+          color: i % 2 === 0 ? '#ff8a3d' : '#ffd2a8',
           highlight: '#ffffff',
           particleKind: 'spark',
           life: 0.55 + Math.random() * 0.35,
