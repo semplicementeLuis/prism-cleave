@@ -14,6 +14,11 @@ export const FONT_UI = `'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI'
 /** uiScale at 1280×800: the reference the HUD fractions (30% / 15% / 5.4%) are given at. */
 const UI_AT_1280 = Math.min(1280 / 1440, 800 / 900) * 1.05;
 
+/** HUD scale for a viewport (the `ui` cap): 0.78 … 1.2, from 1440×900. */
+export function uiScale(width: number, height: number): number {
+  return Math.max(0.78, Math.min(1.2, Math.min(width / 1440, height / 900) * 1.05));
+}
+
 /** Width in CSS px of a HUD fragment that is `fracAt1280` of a 1280 px viewport, scaled by uiScale. */
 export function hudWidth(fracAt1280: number, ui: number, minPx = 0): number {
   return Math.max(minPx, (fracAt1280 * 1280 * ui) / UI_AT_1280);

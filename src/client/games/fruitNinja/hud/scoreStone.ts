@@ -1,7 +1,8 @@
 import { FloatBody, HUD_FLOATS, type Pose } from '../../../world/floatBody.js';
 import { mulberry32, type Rng } from '../../../world/random.js';
-import { deviceRatio, drawEngraved, drawSprite, fontsEpoch, FONT_SERIF, FONT_UI, hudWidth, measureTracked, renderRockSprite, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
+import { deviceRatio, drawEngraved, drawSprite, fontsEpoch, FONT_SERIF, FONT_UI, hudWidth, measureTracked, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
 import type { RenderScene } from '../renderer.js';
+import { SettledRockSprite } from '../../../world/spriteCache.js';
 import { hudActions, type HudFrame } from './hudSignals.js';
 import type { LightMotes } from './lightMotes.js';
 import type { ScoreLedger } from './scoreLedger.js';
@@ -17,12 +18,23 @@ const FADE_SEC = 0.2; // ≤ 200 ms, also under reduced motion
 
 const inPlay = (phase: string): boolean => phase === 'playing' || phase === 'paused';
 
+/** Where the score stone sits (CSS px, sprite box). Pure: shared with the layout tests. */
+export function scoreStoneBox(viewW: number, ui: number): { x: number; y: number; w: number; h: number } {
+  const w = hudWidth(0.17, ui, 180); // 15% in the brief, enlarged for legible labels (R9)
+  const h = (w * VH) / VW;
+  const u = w / VW;
+  const margin = 0.02 * viewW;
+  // outline left / top edges (rock x≈9, y≈8) on the margin
+  return { x: margin - 9 * u, y: margin - 8 * u, w, h };
+}
+
 /** Top-left score stone: engraved "PUNTI", lit number, engraved "RECORD n". Light motes fly into it. */
 export class ScoreStone {
   private body = new FloatBody(HUD_FLOATS.score);
   private readonly motion: number;
   private rng: Rng = mulberry32(0x5c0e);
   private sprite: RockSprite | null = null;
+  private bakes = new SettledRockSprite();
   private textCanvas: HTMLCanvasElement | null = null;
   private textKey = '';
   private x = 0; private y = 0; private w = 0; private h = 0; private ui = 1;
@@ -40,16 +52,12 @@ export class ScoreStone {
     this.motion = motion;
   }
 
-  layout(w: number, _h: number, ui: number): void {
+  layout(w: number, _h: number, ui: number, nowMs = performance.now()): void {
     this.ui = ui;
-    this.w = hudWidth(0.17, ui, 180); // 15% in the brief, enlarged for legible labels (R9)
-    this.h = (this.w * VH) / VW;
-    const u = this.w / VW;
-    const margin = 0.02 * w;
-    this.x = margin - 9 * u; // outline left edge (rock x≈9) on the margin
-    this.y = margin - 8 * u; // outline top edge (rock y≈8) on the margin
-    const scale = u * deviceRatio();
-    if (!this.sprite || Math.abs(this.sprite.scale - scale) > 1e-3) this.sprite = renderRockSprite(SPEC, scale);
+    const b = scoreStoneBox(w, ui);
+    this.x = b.x; this.y = b.y; this.w = b.w; this.h = b.h;
+    // re-bake only once the size has settled; meanwhile the old sprite is blitted at the new size
+    this.sprite = this.bakes.get(SPEC, this.w / VW, deviceRatio(), nowMs);
   }
 
   /** Where light motes fly to: the middle of the engraved number, in CSS px. */

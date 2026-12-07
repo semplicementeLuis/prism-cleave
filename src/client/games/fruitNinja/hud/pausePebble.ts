@@ -1,5 +1,6 @@
 import { FloatBody, HUD_FLOATS, type Pose } from '../../../world/floatBody.js';
-import { deviceRatio, drawEngraved, drawSprite, FONT_UI, hudWidth, renderRockSprite, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
+import { deviceRatio, drawEngraved, drawSprite, FONT_UI, hudWidth, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
+import { SettledRockSprite } from '../../../world/spriteCache.js';
 
 /** A pointer press counts as a click on the pebble only if it moved less than 6 px. */
 export const TAP_MAX_PX = 6;
@@ -43,6 +44,16 @@ function drawGear(ctx: CanvasRenderingContext2D, cx: number, cy: number, rOuter:
   ctx.restore();
 }
 
+export interface HudBox { x: number; y: number; w: number; h: number }
+
+/** Where the top-right pebble sits (CSS px, before float/hover). Pure: shared with the layout tests. */
+export function pausePebbleBox(viewW: number, ui: number): HudBox {
+  const margin = 0.02 * viewW;
+  const w = hudWidth(0.072, ui, 72);
+  const h = (w * VH) / VW;
+  return { x: viewW - margin - w, y: margin, w, h };
+}
+
 /** Top-right pebble: Pause (|| / P) while playing, animated Settings gear (S) while paused. */
 export class PausePebble {
   /** Set by the renderer each frame; hitTest is false while hidden. */
@@ -52,6 +63,7 @@ export class PausePebble {
   pressed = false;
   private body = new FloatBody(HUD_FLOATS.pause);
   private sprite: RockSprite | null = null;
+  private bakes = new SettledRockSprite();
   private x = 0; private y = 0; private w = 0; private h = 0;
   /** Fade 0..1; the pebble fades in/out (≤ 200 ms, same under reduced motion) instead of cutting out. */
   private alpha = 0;
@@ -61,17 +73,11 @@ export class PausePebble {
   private settingsMix = 0;
   private gearSpinRad = 0;
 
-  layout(w: number, _h: number, ui: number): void {
-    const margin = 0.02 * w;
-    this.w = hudWidth(0.072, ui, 72);
-    this.h = (this.w * VH) / VW;
-    this.x = w - margin - this.w;
-    this.y = margin;
-    const scale = (this.w / VW) * deviceRatio();
-    if (!this.sprite || Math.abs(this.sprite.scale - scale) > 1e-3) {
-      const s = renderRockSprite(SPEC, scale);
-      this.sprite = s;
-    }
+  layout(w: number, _h: number, ui: number, nowMs = performance.now()): void {
+    const b = pausePebbleBox(w, ui);
+    this.x = b.x; this.y = b.y; this.w = b.w; this.h = b.h;
+    // re-bake only once the size has settled; meanwhile the old sprite is blitted at the new size
+    this.sprite = this.bakes.get(SPEC, this.w / VW, deviceRatio(), nowMs);
   }
 
   hitTest(x: number, y: number): boolean {

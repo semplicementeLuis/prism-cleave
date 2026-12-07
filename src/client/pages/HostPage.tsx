@@ -7,7 +7,8 @@ import {
 } from '../../shared/leaderboard.js';
 import { FEEDBACK_CALIBRATED } from '../../shared/protocol.js';
 import { SoundEngine } from '../audio/soundEngine.js';
-import { FruitNinjaEngine, computeClassicGameOverLayout } from '../games/fruitNinja/engine.js';
+import { FruitNinjaEngine } from '../games/fruitNinja/engine.js';
+import { gameOverDock } from '../games/fruitNinja/layout.js';
 import { StoneSlab, isPointInsideStoneSlab, useRockContourLayout } from '../ui/StoneSlab.js';
 import { isTap } from '../games/fruitNinja/hud/pausePebble.js';
 import { FruitNinjaRenderer } from '../games/fruitNinja/renderer.js';
@@ -89,6 +90,7 @@ export function HostPage() {
   const [savedRecord, setSavedRecord] = useState<{ entryId: string; rank: number } | null>(null);
   const [muted, setMuted] = useState<boolean>(false);
   const [viewportWidth, setViewportWidth] = useState<number>(() => window.innerWidth);
+  const [viewportHeight, setViewportHeight] = useState<number>(() => window.innerHeight);
   const [tuning, setTuning] = useState<TuningConfig>({ ...DEFAULT_TUNING });
   const [hud, setHud] = useState<GameHudSnapshot | null>(null);
   const [readout, setReadout] = useState<LiveSensorReadout>({
@@ -291,6 +293,7 @@ export function HostPage() {
       pipeline.setAspect(w / h);
       engine.resize(w, h);
       setViewportWidth(w);
+      setViewportHeight(h);
     };
 
     handleResize();
@@ -540,14 +543,23 @@ export function HostPage() {
   };
 
   const classicDockStyle = useMemo(() => {
-    const layout = computeClassicGameOverLayout(viewportWidth);
-    if (!layout.docked) return undefined;
-    const left = Math.min(
-      viewportWidth - layout.dockWidth - 22,
-      Math.max(layout.dockLeft, Math.round(viewportWidth * 0.66)),
-    );
-    return { left: `${left}px`, right: 'auto', width: `${layout.dockWidth}px` };
-  }, [viewportWidth]);
+    // same reserve as the engine's card layout; dropped below the settings pebble when they meet
+    const dock = gameOverDock(viewportWidth, viewportHeight);
+    if (!dock) return undefined;
+    return {
+      left: `${dock.left}px`,
+      right: 'auto',
+      width: `${dock.right - dock.left}px`,
+      top: `${dock.top}px`,
+    };
+  }, [viewportWidth, viewportHeight]);
+
+  // the plaque hugs the cards from below: top and scale come from the engine's card layout
+  const plaqueStyle = useMemo(() => {
+    const p = hud?.plaque;
+    if (!p) return undefined;
+    return { top: `${Math.round(p.top)}px`, '--plaque-scale': p.scale.toFixed(3) } as React.CSSProperties;
+  }, [hud?.plaque]);
 
   useRockContourLayout(
     dockTabletRef,
@@ -584,6 +596,7 @@ export function HostPage() {
         <button
           type="button"
           className="menu-leaderboard-plaque"
+          style={plaqueStyle}
           onClick={() => {
             soundRef.current?.unlock();
             setShowLeaderboard(true);

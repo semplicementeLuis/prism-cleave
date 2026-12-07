@@ -1,3 +1,5 @@
+import { renderRockSprite, type RockSprite, type RockSpec } from './rockSprite.js';
+
 /** Bake widths are quantized so a resize drag does not re-bake on every pixel; blits scale to the exact size. */
 export const BAKE_STEP_PX = 8;
 /** A new bake size must hold this long before it is baked (the old sprite is blitted, scaled, meanwhile). */
@@ -61,5 +63,33 @@ export class SettledKeys {
       s.pend = null;
     }
     return s.cur;
+  }
+}
+
+/** Rock sprite scales are quantized to this step (device px per rock unit) before baking. */
+const SCALE_STEP = 1 / 32;
+
+/**
+ * One HUD rock sprite whose bake follows the viewport, debounced like the cards: a new scale is
+ * baked only once it has been requested for SETTLE_MS; meanwhile the previous sprite is returned
+ * (callers blit it at the exact on-screen size, so it just scales).
+ */
+export class SettledRockSprite {
+  private settle = new SettledKeys();
+  private cur: RockSprite | null = null;
+  private curKey = '';
+
+  get(spec: RockSpec, unitScale: number, dpr: number, nowMs: number, decorate?: (s: RockSprite) => void): RockSprite {
+    const scale = Math.max(SCALE_STEP, Math.round((unitScale * dpr) / SCALE_STEP) * SCALE_STEP);
+    const want = scale.toFixed(4);
+    const key = this.cur ? this.settle.pick('s', want, nowMs, want === this.curKey) : want;
+    if (!this.cur || key !== this.curKey) {
+      this.curKey = key;
+      this.settle.pick('s', key, nowMs, true);
+      const s = renderRockSprite(spec, Number(key));
+      decorate?.(s);
+      this.cur = s;
+    }
+    return this.cur;
   }
 }

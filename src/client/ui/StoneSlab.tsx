@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { roughOutline, type Vec2 } from '../world/rockShape.js';
 import { deviceRatio, renderRockSprite } from '../world/rockSprite.js';
+import { SETTLE_MS } from '../world/spriteCache.js';
 
 export interface RockContourOptions {
   /** Must match the StoneSlab jag prop. */
@@ -221,17 +222,29 @@ export function StoneSlab({
       }
     };
 
-    const rect = parent.getBoundingClientRect();
-    draw(rect.width, rect.height);
+    // First paint is immediate; later sizes are re-baked only once they have held for SETTLE_MS
+    // (a resize drag fires the observer every frame). Meanwhile CSS stretches the old canvas.
+    let drawnKey = '';
+    let timer = 0;
+    const drawIfChanged = (w: number, h: number) => {
+      const key = `${Math.round(w)}x${Math.round(h)}@${deviceRatio()}`;
+      if (key === drawnKey) return;
+      drawnKey = key;
+      draw(w, h);
+    };
+    // the layout box (offset size): untransformed, so a CSS scale (plaque) never changes the bake
+    const drawParent = () => drawIfChanged(parent.offsetWidth, parent.offsetHeight);
+    drawParent();
 
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const { width, height } = entry.contentRect;
-      draw(width, height);
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(drawParent, SETTLE_MS);
     });
     observer.observe(parent);
-    return () => observer.disconnect();
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
   }, [seed, jag, points, thickness, etchedBorder, vein]);
 
   return <canvas ref={canvasRef} className={`stone-slab-canvas ${className}`.trim()} aria-hidden="true" />;

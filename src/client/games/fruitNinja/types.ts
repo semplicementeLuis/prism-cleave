@@ -274,6 +274,8 @@ export interface GameHudSnapshot {
   fruitsSliced: number;
   labHits: number;
   pacingPhase?: PacingPhase;
+  /** Menu only: where the DOM "Classifica" plaque goes (CSS px top, scale), derived from the card layout. */
+  plaque?: { top: number; scale: number };
 }
 
 export type WorldEvent =

@@ -3,7 +3,7 @@ import { rgba, shadeHex } from '../../ui/gemMath.js';
 import { drawCutGem } from '../../ui/gemCanvas.js';
 import { motionScale, type Pose } from '../../world/floatBody.js';
 import { CardSplits, drawGeodeCard, GeodeCardSprites } from '../../world/geodeCard.js';
-import { deviceRatio, fillTracked as drawTrackedText, fontsEpoch, FONT_SERIF, FONT_UI, measureTracked } from '../../world/rockSprite.js';
+import { deviceRatio, fillTracked as drawTrackedText, fontsEpoch, FONT_SERIF, FONT_UI, measureTracked, uiScale } from '../../world/rockSprite.js';
 import { GeodeSky } from '../../world/sky.js';
 import { TitleSlab } from '../../world/titleSlab.js';
 import { LightMotes } from './hud/lightMotes.js';
@@ -11,6 +11,7 @@ import { LivesRock } from './hud/livesRock.js';
 import { PausePebble } from './hud/pausePebble.js';
 import { ScoreLedger } from './hud/scoreLedger.js';
 import { ScoreStone } from './hud/scoreStone.js';
+import { computeMenuLayout, FOOTER_Y_FRAC, type MenuLayout } from './layout.js';
 import {
   menuCardFootprint,
   menuCardRect,
@@ -93,8 +94,8 @@ export class FruitNinjaRenderer {
   private readonly scoreStone = new ScoreStone(this.motion);
   private readonly motes = new LightMotes();
   private readonly ledger = new ScoreLedger();
-  private hudLayoutKey = '';
   private hudLastMs = -1;
+  private menuLayoutCache: { w: number; h: number; L: MenuLayout } | null = null;
 
   // Menu world: title slab, half-geode cards and their split when cut
   private readonly title = new TitleSlab();
@@ -119,7 +120,7 @@ export class FruitNinjaRenderer {
     const parX = hasPtr ? (ctrl.x - 0.5) * 2 : 0;
     const parY = hasPtr ? (ctrl.y - 0.5) * 2 : 0;
     const calm = hud.phase !== 'playing'; // menu, pause, game over, lab (spec §4.1)
-    this.sky.resize(width, height, deviceRatio());
+    this.sky.resize(width, height, deviceRatio(), nowMs);
     this.sky.draw(ctx, t, parX, parY, this.motion, calm);
 
     // time stops: the world darkens behind the frozen fruit
@@ -131,7 +132,9 @@ export class FruitNinjaRenderer {
     const dt = this.bgLastMs < 0 ? 0 : Math.max(0, Math.min(0.1, (nowMs - this.bgLastMs) * 0.001));
     this.bgLastMs = nowMs;
     if (hud.phase === 'menu') {
-      this.title.layout(width, height); // re-bakes only on size / dpr / web-font change
+      const L = this.menuLayout(width, height);
+      // re-bakes only on size / dpr / web-font change, debounced while a resize drag goes on
+      this.title.layout(width, height, nowMs, L.titleVw, L.titleMid);
       this.title.draw(ctx, t, dt, parX, parY, this.motion);
     }
 
@@ -471,7 +474,16 @@ export class FruitNinjaRenderer {
   /* ---------------- HUD ---------------- */
 
   private uiScale(width: number, height: number): number {
-    return Math.max(0.78, Math.min(1.2, Math.min(width / 1440, height / 900) * 1.05));
+    return uiScale(width, height);
+  }
+
+  /** The engine's menu layout (same pure function), cached per viewport size. */
+  private menuLayout(width: number, height: number): MenuLayout {
+    const c = this.menuLayoutCache;
+    if (c && c.w === width && c.h === height) return c.L;
+    const L = computeMenuLayout(width, height);
+    this.menuLayoutCache = { w: width, h: height, L };
+    return L;
   }
 
   /** Clip the current context to everything except the geode cards (even-odd hole per card footprint). */
@@ -538,7 +550,7 @@ export class FruitNinjaRenderer {
     const c = this.footerCache;
     ctx.save();
     ctx.globalAlpha *= a;
-    ctx.drawImage(c.canvas, width * 0.5 - c.w * 0.5, height * 0.872 - c.h * 0.66, c.w, c.h);
+    ctx.drawImage(c.canvas, width * 0.5 - c.w * 0.5, height * FOOTER_Y_FRAC - c.h * 0.66, c.w, c.h);
     ctx.restore();
   }
 
@@ -546,14 +558,11 @@ export class FruitNinjaRenderer {
   private updateGeodeHud(scene: RenderScene): void {
     const { width, height, nowMs } = scene;
     const ui = this.uiScale(width, height);
-    const dpr = deviceRatio();
-    const key = `${width}x${height}@${dpr}`;
-    if (key !== this.hudLayoutKey) {
-      this.hudLayoutKey = key;
-      this.livesRock.layout(width, height, ui);
-      this.scoreStone.layout(width, height, ui);
-      this.pausePebble.layout(width, height, ui);
-    }
+    // positions follow the viewport at once; sprite re-bakes wait until the size has settled
+    // (cheap arithmetic per frame, a bake only after 150 ms at a new size)
+    this.livesRock.layout(width, height, ui, nowMs);
+    this.scoreStone.layout(width, height, ui, nowMs);
+    this.pausePebble.layout(width, height, ui, nowMs);
     const dt = this.hudLastMs < 0 ? 0 : Math.max(0, Math.min(0.1, (nowMs - this.hudLastMs) * 0.001));
     this.hudLastMs = nowMs;
     this.livesRock.sync(scene);

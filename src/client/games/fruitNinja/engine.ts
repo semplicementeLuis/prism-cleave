@@ -27,6 +27,13 @@ import {
   type TrailPoint,
   type WorldEvent,
 } from './types.js';
+import {
+  computeGameOverLayout,
+  computeMenuLayout,
+  computePauseLayout,
+  relayoutCards,
+  type RowLayout,
+} from './layout.js';
 import { WaveDirector, type LaunchPlanItem } from './waveDirector.js';
 
 export interface EngineCallbacks {
@@ -51,57 +58,7 @@ interface PendingLaunch {
   item: LaunchPlanItem;
 }
 
-export interface ClassicGameOverLayout {
-  docked: boolean;
-  cardW: number;
-  startX: number;
-  stepX: number;
-  dockLeft: number;
-  dockWidth: number;
-}
-
-/**
- * Computes a single balanced horizontal composition for the Classic game-over
- * screen: [RIGIOCA] [MENU]  [LEADERBOARD SLAB], keeping the leaderboard close
- * to the two cards instead of pinned to the far right edge of wide screens.
- */
-export function computeClassicGameOverLayout(width: number): ClassicGameOverLayout {
-  if (width < 900) {
-    const safeMargins = Math.max(40, width * 0.08);
-    const availableW = Math.max(280, width - safeMargins);
-    const gap = Math.min(32, Math.max(14, availableW * 0.03));
-    const cardW = clamp((availableW - gap) / 2, 165, 250);
-    const totalW = cardW * 2 + gap;
-    const startX = (width - totalW) * 0.5 + cardW * 0.5;
-    return {
-      docked: false,
-      cardW,
-      startX,
-      stepX: cardW + gap,
-      dockLeft: 16,
-      dockWidth: Math.max(280, width - 32),
-    };
-  }
-
-  const dockWidth = Math.round(clamp(width * 0.255, 300, 368));
-  const groupGap = Math.round(clamp(width * 0.03, 28, 46));
-  const cardGap = Math.round(clamp(width * 0.022, 18, 30));
-  const safeMargin = Math.max(36, width * 0.05);
-  const availForCards = Math.max(340, width - safeMargin * 2 - dockWidth - groupGap);
-  const cardW = Math.round(clamp((availForCards - cardGap) / 2, 165, 240));
-  const cardsTotalW = cardW * 2 + cardGap;
-  const groupTotalW = cardsTotalW + groupGap + dockWidth;
-  const groupLeft = Math.round((width - groupTotalW) * 0.5);
-
-  return {
-    docked: true,
-    cardW,
-    startX: groupLeft + cardW * 0.5,
-    stepX: cardW + cardGap,
-    dockLeft: groupLeft + cardsTotalW + groupGap,
-    dockWidth,
-  };
-}
+export { computeClassicGameOverLayout, type ClassicGameOverLayout } from './layout.js';
 
 export class FruitNinjaEngine {
   private sound: SoundEngine;
@@ -136,6 +93,8 @@ export class FruitNinjaEngine {
   private flashes: SlashFlash[] = [];
   private trail: TrailPoint[] = [];
   private labTargets: LabTarget[] = [];
+  /** Menu plaque placement (from the card layout), handed to the DOM through the HUD snapshot. */
+  private plaque = { top: 0, scale: 1 };
 
   private prevBladeX = 0;
   private prevBladeY = 0;
@@ -170,17 +129,49 @@ export class FruitNinjaEngine {
     this.setupMenu();
   }
 
+  /**
+   * Layout-only: the cards on screen keep their identity (id, spawn time, spin, hover) and just move
+   * to the new layout, so the renderer sees no card vanish (no ghost fades, no replayed rise-in).
+   */
   resize(width: number, height: number): void {
-    this.width = Math.max(320, width);
-    this.height = Math.max(240, height);
+    const w = Math.max(320, width);
+    const h = Math.max(240, height);
+    if (w === this.width && h === this.height) return;
+    this.width = w;
+    this.height = h;
+    const now = performance.now();
     if (this.phase === 'menu') {
-      this.setupMenu();
+      this.entities = relayoutCards(this.entities, this.buildMenuCards(now));
+      this.emitHud(); // the DOM plaque follows the cards
     } else if (this.phase === 'gameover') {
-      this.spawnGameOverOrbs();
+      this.entities = relayoutCards(this.entities, this.buildGameOverCards(now));
     } else if (this.phase === 'paused') {
-      this.spawnPauseOrbs();
-    } else if (this.phase === 'lab' && this.labTargets.length === 0) {
+      this.entities = relayoutCards(this.entities, this.buildPauseCards(now));
+    } else if (this.phase === 'lab') {
+      this.relayoutLab();
+    }
+  }
+
+  /** Lab on resize: targets clamped back into the spawn area, the MENU geode back to its corner. */
+  private relayoutLab(): void {
+    if (this.labTargets.length === 0) {
       this.spawnLabTarget();
+    } else {
+      const padX = this.width * 0.18;
+      const padY = this.height * 0.22;
+      const radius = Math.min(this.width, this.height) * 0.052;
+      for (const t of this.labTargets) {
+        t.x = clamp(t.x, padX, this.width - padX);
+        t.y = clamp(t.y, padY, this.height - padY);
+        t.radius = radius;
+      }
+    }
+    const minDim = Math.min(this.width, this.height);
+    for (const e of this.entities) {
+      if (e.menuAction !== 'back_menu') continue;
+      e.x = e.anchorX = this.width * 0.12;
+      e.y = e.anchorY = this.height * 0.8;
+      e.radius = clamp(minDim * 0.038, 22, 33);
     }
   }
 
@@ -213,6 +204,7 @@ export class FruitNinjaEngine {
       fruitsSliced: this.fruitsSliced,
       labHits: this.labHits,
       pacingPhase: this.pacingPhase,
+      plaque: this.phase === 'menu' ? this.plaque : undefined,
     };
   }
 
@@ -332,37 +324,17 @@ export class FruitNinjaEngine {
     this.emitHud();
   }
 
-  private computeRowLayoutInRegion(
-    count: number,
-    regionLeft: number,
-    regionWidth: number,
-    maxCardW: number,
-    minCardW: number,
-    preferredGap: number,
-  ) {
-    const safeMargins = Math.max(40, regionWidth * 0.08);
-    const availableW = Math.max(280, regionWidth - safeMargins);
-    const gap = Math.min(preferredGap, Math.max(14, availableW * 0.03));
-    const cardW = clamp((availableW - gap * (count - 1)) / count, minCardW, maxCardW);
-    const totalW = cardW * count + gap * (count - 1);
-    const startX = regionLeft + (regionWidth - totalW) * 0.5 + cardW * 0.5;
-    const stepX = cardW + gap;
-    return { cardW, startX, stepX };
-  }
-
-  private computeRowLayout(count: number, maxCardW: number, minCardW: number, preferredGap: number) {
-    return this.computeRowLayoutInRegion(count, 0, this.width, maxCardW, minCardW, preferredGap);
-  }
-
   private setupMenu(): void {
     this.phase = 'menu';
-    this.entities = [];
     this.labTargets = [];
-    const minDim = Math.min(this.width, this.height);
-    const { cardW, startX, stepX } = this.computeRowLayout(3, 272, 184, 34);
-    const r = clamp(Math.min(minDim * 0.06, cardW * 0.22), 32, 50);
-    const cy = this.height * 0.475;
-    const now = performance.now();
+    this.entities = this.buildMenuCards(performance.now());
+    this.emitHud();
+  }
+
+  /** The three mode cards at the current layout (fresh entities; resize re-uses the old ones). */
+  private buildMenuCards(now: number): FruitEntity[] {
+    const L = computeMenuLayout(this.width, this.height);
+    this.plaque = { top: L.plaqueTop, scale: L.plaqueScale };
 
     const defs: Array<{
       kind: 'watermelon' | 'orange' | 'pomegranate';
@@ -408,50 +380,54 @@ export class FruitNinjaEngine {
       },
     ];
 
-    defs.forEach((d, idx) => {
-      const ax = startX + idx * stepX;
-      this.entities.push({
-        id: this.nextId++,
-        kind: d.kind,
-        x: ax,
-        y: cy,
-        anchorX: ax,
-        anchorY: cy,
-        vx: 0,
-        vy: 0,
-        radius: r * (d.secondary ? 0.94 : 1.0),
-        rotX: 0.2,
-        rotY: d.rotY,
-        rotZ: idx % 2 === 0 ? -0.14 : 0.14,
-        vrX: 0.28,
-        vrY: d.vrY,
-        vrZ: 0.14,
-        spawnedAtMs: now,
-        enteredScreen: true,
-        menuAction: d.action,
-        menuTitle: d.title,
-        menuSubtitle: d.subtitle,
-        menuBadge: d.badge,
-        menuRingColor: d.color,
-        menuIsSecondary: d.secondary,
-        menuCardWidth: cardW,
-        hoverAmount: 0,
-      });
-    });
+    return defs.map((d, idx) => this.makeCard(L, idx, now, {
+      kind: d.kind,
+      radius: L.radius * (d.secondary ? 0.94 : 1.0),
+      rotY: d.rotY,
+      rotZ: idx % 2 === 0 ? -0.14 : 0.14,
+      vrX: 0.28,
+      vrY: d.vrY,
+      vrZ: 0.14,
+      menuAction: d.action,
+      menuTitle: d.title,
+      menuSubtitle: d.subtitle,
+      menuBadge: d.badge,
+      menuRingColor: d.color,
+      menuIsSecondary: d.secondary,
+    }));
+  }
 
-    this.emitHud();
+  private makeCard(
+    L: RowLayout,
+    idx: number,
+    now: number,
+    f: Pick<FruitEntity, 'kind' | 'radius' | 'rotY' | 'rotZ' | 'vrX' | 'vrY' | 'vrZ' | 'menuAction' | 'menuTitle' | 'menuSubtitle' | 'menuBadge' | 'menuRingColor' | 'menuIsSecondary'>,
+  ): FruitEntity {
+    const ax = L.startX + idx * L.stepX;
+    return {
+      id: this.nextId++,
+      x: ax,
+      y: L.cy,
+      anchorX: ax,
+      anchorY: L.cy,
+      vx: 0,
+      vy: 0,
+      rotX: 0.2,
+      spawnedAtMs: now,
+      enteredScreen: true,
+      menuCardWidth: L.cardW,
+      hoverAmount: 0,
+      ...f,
+    };
   }
 
   private spawnGameOverOrbs(): void {
-    this.entities = [];
-    const minDim = Math.min(this.width, this.height);
+    this.entities = this.buildGameOverCards(performance.now());
+  }
+
+  private buildGameOverCards(now: number): FruitEntity[] {
     const isClassic = this.mode === 'classic';
-    const { cardW, startX, stepX } = isClassic
-      ? computeClassicGameOverLayout(this.width)
-      : this.computeRowLayout(2, 250, 165, 32);
-    const r = clamp(Math.min(minDim * 0.056, cardW * 0.22), 30, 46);
-    const cy = this.height * 0.52;
-    const now = performance.now();
+    const L = computeGameOverLayout(this.width, this.height, isClassic);
 
     const defs: Array<{
       kind: 'watermelon' | 'banana';
@@ -484,45 +460,29 @@ export class FruitNinjaEngine {
       },
     ];
 
-    defs.forEach((d, idx) => {
-      const ax = startX + idx * stepX;
-      this.entities.push({
-        id: this.nextId++,
-        kind: d.kind,
-        x: ax,
-        y: cy,
-        anchorX: ax,
-        anchorY: cy,
-        vx: 0,
-        vy: 0,
-        radius: r * (d.secondary ? 0.95 : 1.0),
-        rotX: 0.2,
-        rotY: idx * 0.7,
-        rotZ: idx % 2 === 0 ? 0.1 : -0.2,
-        vrX: 0.36,
-        vrY: d.vrY,
-        vrZ: 0.16,
-        spawnedAtMs: now,
-        enteredScreen: true,
-        menuAction: d.action,
-        menuTitle: d.title,
-        menuSubtitle: d.subtitle,
-        menuBadge: d.badge,
-        menuRingColor: d.color,
-        menuIsSecondary: d.secondary,
-        menuCardWidth: cardW,
-        hoverAmount: 0,
-      });
-    });
+    return defs.map((d, idx) => this.makeCard(L, idx, now, {
+      kind: d.kind,
+      radius: L.radius * (d.secondary ? 0.95 : 1.0),
+      rotY: idx * 0.7,
+      rotZ: idx % 2 === 0 ? 0.1 : -0.2,
+      vrX: 0.36,
+      vrY: d.vrY,
+      vrZ: 0.16,
+      menuAction: d.action,
+      menuTitle: d.title,
+      menuSubtitle: d.subtitle,
+      menuBadge: d.badge,
+      menuRingColor: d.color,
+      menuIsSecondary: d.secondary,
+    }));
   }
 
   private spawnPauseOrbs(): void {
-    this.entities = [];
-    const minDim = Math.min(this.width, this.height);
-    const { cardW, startX, stepX } = this.computeRowLayout(2, 250, 170, 32);
-    const r = clamp(Math.min(minDim * 0.054, cardW * 0.22), 30, 44);
-    const cy = this.height * 0.5;
-    const now = performance.now();
+    this.entities = this.buildPauseCards(performance.now());
+  }
+
+  private buildPauseCards(now: number): FruitEntity[] {
+    const L = computePauseLayout(this.width, this.height);
 
     const defs: Array<{
       kind: 'watermelon' | 'banana';
@@ -555,36 +515,21 @@ export class FruitNinjaEngine {
       },
     ];
 
-    defs.forEach((d, idx) => {
-      const ax = startX + idx * stepX;
-      this.entities.push({
-        id: this.nextId++,
-        kind: d.kind,
-        x: ax,
-        y: cy,
-        anchorX: ax,
-        anchorY: cy,
-        vx: 0,
-        vy: 0,
-        radius: r,
-        rotX: 0.2,
-        rotY: idx * 0.8,
-        rotZ: idx % 2 === 0 ? 0.1 : -0.2,
-        vrX: 0.34,
-        vrY: d.vrY,
-        vrZ: 0.16,
-        spawnedAtMs: now,
-        enteredScreen: true,
-        menuAction: d.action,
-        menuTitle: d.title,
-        menuSubtitle: d.subtitle,
-        menuBadge: d.badge,
-        menuRingColor: d.color,
-        menuIsSecondary: d.secondary,
-        menuCardWidth: cardW,
-        hoverAmount: 0,
-      });
-    });
+    return defs.map((d, idx) => this.makeCard(L, idx, now, {
+      kind: d.kind,
+      radius: L.radius,
+      rotY: idx * 0.8,
+      rotZ: idx % 2 === 0 ? 0.1 : -0.2,
+      vrX: 0.34,
+      vrY: d.vrY,
+      vrZ: 0.16,
+      menuAction: d.action,
+      menuTitle: d.title,
+      menuSubtitle: d.subtitle,
+      menuBadge: d.badge,
+      menuRingColor: d.color,
+      menuIsSecondary: d.secondary,
+    }));
   }
 
   private spawnLabTarget(): void {

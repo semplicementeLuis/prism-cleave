@@ -1,5 +1,6 @@
 import { FILL_LIGHT, KEY_LIGHT, SKY } from './palette.js';
 import { mulberry32 } from './random.js';
+import { SettledKeys } from './spriteCache.js';
 import { rgba } from '../ui/gemMath.js';
 
 /*
@@ -106,9 +107,15 @@ function makeCanvas(wCss: number, hCss: number, dpr: number): [HTMLCanvasElement
 }
 
 export class GeodeSky {
+  /** Viewport (CSS px) the sky is drawn at. */
   private w = 0;
   private h = 0;
+  /** Viewport (CSS px) and dpr the caches were baked at; blits scale bw×bh → w×h until a re-bake. */
+  private bw = 0;
+  private bh = 0;
   private dpr = 1;
+  private settle = new SettledKeys();
+  private bakedKey = '';
   private stars: HTMLCanvasElement | null = null;
   private rimBody: HTMLCanvasElement | null = null;
   private rimEdge: HTMLCanvasElement | null = null;
@@ -121,11 +128,22 @@ export class GeodeSky {
   private keyGlowSprite: HTMLCanvasElement | null = null;
   private geodeGlowSprite: HTMLCanvasElement | null = null;
 
-  resize(w: number, h: number, dpr: number): void {
+  /**
+   * Follow the viewport. The three big caches and the rock sprites are re-baked only once a new
+   * size has held for SETTLE_MS (like the card sprites): during a resize drag the old caches are
+   * drawn stretched to the new size. Cheap to call every frame.
+   */
+  resize(w: number, h: number, dpr: number, nowMs = performance.now()): void {
     const skyDpr = Math.min(dpr, 1.25);
-    if (w === this.w && h === this.h && skyDpr === this.dpr && this.stars) return;
     this.w = w;
     this.h = h;
+    const want = `${w}x${h}@${skyDpr}`;
+    const key = this.stars ? this.settle.pick('sky', want, nowMs, want === this.bakedKey) : want;
+    if (key === this.bakedKey && this.stars) return;
+    this.settle.pick('sky', key, nowMs, true);
+    this.bakedKey = key;
+    this.bw = w;
+    this.bh = h;
     this.dpr = skyDpr;
     this.buildStars();
     this.buildRim();
@@ -133,7 +151,7 @@ export class GeodeSky {
   }
 
   private buildStars(): void {
-    const { w: W, h: H } = this;
+    const { bw: W, bh: H } = this;
     const [c, g] = makeCanvas(W + PAD * 2, H + PAD * 2, this.dpr);
     this.stars = c;
     if (!g) return;
@@ -168,7 +186,7 @@ export class GeodeSky {
   }
 
   private toothPath(g: CanvasRenderingContext2D, c: RimTooth, closed: boolean): void {
-    const { w: W, h: H } = this;
+    const { bw: W, bh: H } = this;
     const bx = c.x * W + PAD;
     const by = c.base * H - this.rimTop;
     const tw = c.w * W;
@@ -191,7 +209,7 @@ export class GeodeSky {
 
   /** Two caches: opaque tooth bodies, and their backlit edges (occluded by later teeth) to breathe. */
   private buildRim(): void {
-    const { w: W, h: H } = this;
+    const { bw: W, bh: H } = this;
     this.rimTop = Math.floor(Math.min(...this.teeth.map((c) => (c.base - c.h) * H)) - PAD);
     const ch = H + PAD - this.rimTop;
     const [body, gb] = makeCanvas(W + PAD * 2, ch, this.dpr);
@@ -262,7 +280,7 @@ export class GeodeSky {
 
   /** Each rock baked once at its base angle, lit by the two world lights (key TL, fill below). */
   private buildRocks(): void {
-    const W = this.w;
+    const W = this.bw;
     this.rockSprites = this.rocks.map((r) => {
       const size = r.size * W;
       const half = size * 1.1 + 3;
@@ -339,6 +357,9 @@ export class GeodeSky {
   draw(ctx: CanvasRenderingContext2D, t: number, parX: number, parY: number, motion: number, calm: boolean): void {
     const { w: W, h: H } = this;
     if (!this.stars || W <= 0) return;
+    // baked size → drawn size (1 except during a resize drag, before the re-bake)
+    const kx = W / Math.max(1, this.bw);
+    const ky = H / Math.max(1, this.bh);
     const m = motion > 0 ? 1 : 0;
     const px = parX * m;
     const py = parY * m;
@@ -350,11 +371,11 @@ export class GeodeSky {
 
     ctx.globalCompositeOperation = 'lighter';
     // key light: a cold star just outside the frame, top-left; only its light leaks in
-    const kx = -W * 0.05 - px * 2;
-    const ky = -H * 0.1 - py * 1.5;
+    const kgx = -W * 0.05 - px * 2;
+    const kgy = -H * 0.1 - py * 1.5;
     const kr = W * 0.42;
     ctx.globalAlpha = m ? 0.9 + 0.1 * Math.sin(t * 1.3) : 1;
-    ctx.drawImage(this.keyGlowSprite!, kx - kr, ky - kr, kr * 2, kr * 2);
+    ctx.drawImage(this.keyGlowSprite!, kgx - kr, kgy - kr, kr * 2, kr * 2);
 
     // geode glow below the screen, breathing
     const glow = geodeGlowStrength(t, calm, m);
@@ -387,19 +408,20 @@ export class GeodeSky {
       const x = (xn - 0.05) * W - px * r.depth * 5; // depth ≤ 0.8 → ≤ 4 px (spec §3: background 1–4 px)
       const y = r.y * H + m * Math.sin(t * 0.3 + r.ph) * 3 - py * r.depth * 4;
       const rot = m * r.spin * Math.sin(t * r.spinW + r.ph);
+      const half = s.half * kx;
       ctx.save();
       ctx.translate(x, y);
       if (rot !== 0) ctx.rotate(rot);
-      ctx.drawImage(s.canvas, -s.half, -s.half, s.half * 2, s.half * 2);
+      ctx.drawImage(s.canvas, -half, -half, half * 2, half * 2);
       ctx.restore();
     }
 
     // the rim of the great geode: backlit crystal teeth, 4 px parallax
     if (this.rimBody && this.rimEdge) {
-      const ox = -PAD - px * 4;
-      const oy = this.rimTop - py * 3;
-      const rw = W + PAD * 2;
-      const rh = H + PAD - this.rimTop;
+      const ox = -PAD * kx - px * 4;
+      const oy = this.rimTop * ky - py * 3;
+      const rw = (this.bw + PAD * 2) * kx;
+      const rh = (this.bh + PAD - this.rimTop) * ky;
       ctx.drawImage(this.rimBody, ox, oy, rw, rh);
       ctx.globalAlpha = 0.35 * glow;
       ctx.drawImage(this.rimEdge, ox, oy, rw, rh);

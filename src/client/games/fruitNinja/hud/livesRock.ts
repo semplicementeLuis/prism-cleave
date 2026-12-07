@@ -2,6 +2,7 @@ import { FloatBody, HUD_FLOATS, type Pose } from '../../../world/floatBody.js';
 import { LIFE_GEMS } from '../../../world/palette.js';
 import { mulberry32, type Rng } from '../../../world/random.js';
 import { crystalPoint, deviceRatio, drawEngraved, drawSprite, fontsEpoch, FONT_SERIF, hudWidth, renderRockSprite, type RockSprite, type RockSpec } from '../../../world/rockSprite.js';
+import { SettledRockSprite } from '../../../world/spriteCache.js';
 import { drawCutGem } from '../../../ui/gemCanvas.js';
 import { rgba } from '../../../ui/gemMath.js';
 import type { RenderScene } from '../renderer.js';
@@ -23,6 +24,21 @@ const LEAVE_SEC = 1.5;
 const ZEN_SECONDS = 60;
 const REDUCED_FADE_SEC = 0.2;
 const RISE_WHEN_AWAY_BELOW = 0.3;
+
+function bakeSockets(sp: RockSprite): void {
+  const g = sp.canvas.getContext('2d');
+  if (!g) return;
+  g.setTransform(sp.scale, 0, 0, sp.scale, 0, 0);
+  for (let i = 0; i < COUNT; i++) bakeSocket(g, i);
+}
+
+/** Where the lives slab sits (CSS px, sprite box). Pure: shared with the layout tests. */
+export function livesRockBox(viewW: number, ui: number): { x: number; y: number; w: number; h: number } {
+  const w = hudWidth(0.3, ui, 300);
+  const h = (w * VH) / VW;
+  // the slab's top edge (rock y≈13) sits one margin below the screen edge
+  return { x: (viewW - w) / 2, y: 0.02 * viewW - (13 / VH) * h, w, h };
+}
 
 const easeInCubic = (p: number): number => p * p * p;
 
@@ -76,6 +92,7 @@ export class LivesRock {
   private rng: Rng = mulberry32(0x11fe);
   private classicSprite: RockSprite | null = null;
   private zenSprite: RockSprite | null = null;
+  private bakes = new SettledRockSprite();
   private countdownCanvas: HTMLCanvasElement | null = null;
   private countdownKey = '';
   private x = 0; private y = 0; private w = 0; private h = 0; private viewH = 0; private ui = 1;
@@ -96,21 +113,14 @@ export class LivesRock {
     this.motion = motion;
   }
 
-  layout(w: number, h: number, ui: number): void {
+  layout(w: number, h: number, ui: number, nowMs = performance.now()): void {
     this.ui = ui;
     this.viewH = h;
-    this.w = hudWidth(0.3, ui, 300);
-    this.h = (this.w * VH) / VW;
-    this.x = (w - this.w) / 2;
-    this.y = 0.02 * w - (13 / VH) * this.h; // the slab's top edge (rock y≈13) sits one margin below the screen edge
-    const scale = (this.w / VW) * deviceRatio();
-    if (!this.classicSprite || Math.abs(this.classicSprite.scale - scale) > 1e-3) {
-      const s = renderRockSprite(SPEC, scale);
-      const g = s.canvas.getContext('2d');
-      if (g) {
-        g.setTransform(scale, 0, 0, scale, 0, 0);
-        for (let i = 0; i < COUNT; i++) bakeSocket(g, i);
-      }
+    const b = livesRockBox(w, ui);
+    this.x = b.x; this.y = b.y; this.w = b.w; this.h = b.h;
+    // re-bake only once the size has settled; meanwhile the old sprites are blitted at the new size
+    const s = this.bakes.get(SPEC, this.w / VW, deviceRatio(), nowMs, bakeSockets);
+    if (s !== this.classicSprite) {
       this.classicSprite = s;
       this.zenSprite = null;
     }

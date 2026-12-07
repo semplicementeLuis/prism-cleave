@@ -25,6 +25,24 @@ function sized(c: HTMLCanvasElement | null, w: number, h: number): HTMLCanvasEle
   return out;
 }
 
+/** Title size (CSS px) for a slab `vw` wide; the bake uses the 8 px-quantized width. */
+export function titleSize(vw: number): number {
+  return Math.round(Math.max(30, Math.min(56, vw * 0.074)));
+}
+
+/** Default slab width and title line centre for a viewport (before the layout's corner caps). */
+export function titleSlabDefaults(w: number, h: number): { vw: number; titleMid: number } {
+  return { vw: Math.min(w * 0.5, 720), titleMid: Math.max(108, Math.min(168, h * 0.165)) };
+}
+
+/** On-screen slab box (centre y and height, CSS px) for a slab `vw` wide around `titleMid`. Pure. */
+export function titleSlabBox(vw: number, titleMid: number): { cy: number; h: number } {
+  const size = titleSize(quantizeWidth(vw));
+  const bw = quantizeWidth(vw);
+  const bh = Math.ceil(size * 2.2 + THICK + 6);
+  return { cy: titleMid - (size * 0.15 * vw) / bw, h: (bh * vw) / bw };
+}
+
 /** A pause longer than this (menu hidden) resets the tilt history so no stale glint fires. */
 const RESUME_GAP_SEC = 0.25;
 
@@ -50,10 +68,12 @@ export class TitleSlab {
   private lastT = -Infinity;
   private glintAt = -Infinity;
 
-  layout(w: number, h: number, nowMs = performance.now()): void {
-    this.vw = Math.min(w * 0.5, 720);
+  /** `vw` / `titleMid` come from the menu layout (corner reserves, short screens); defaults otherwise. */
+  layout(w: number, h: number, nowMs = performance.now(), vw?: number, titleMidPx?: number): void {
+    const d = titleSlabDefaults(w, h);
+    this.vw = vw ?? d.vw;
     this.cx = w * 0.5;
-    const titleMid = Math.max(108, Math.min(168, h * 0.165));
+    const titleMid = titleMidPx ?? d.titleMid;
     // bake at an 8 px-quantized width; a resize drag keeps blitting the old sprite until it settles
     const qw = quantizeWidth(this.vw);
     const eyebrow = Math.round(Math.max(11, Math.min(15, (14 * h) / 1080)));
@@ -71,7 +91,7 @@ export class TitleSlab {
   private bake(qw: number, eyebrow: number, dpr: number): void {
     const vw = qw;
     this.bw = vw;
-    this.size = Math.round(Math.max(30, Math.min(56, vw * 0.074)));
+    this.size = titleSize(vw);
     this.eyebrow = eyebrow;
     const oh = this.size * 2.2;
     const vh = Math.ceil(oh + THICK + 6);
