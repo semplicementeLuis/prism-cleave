@@ -52,6 +52,17 @@ test('FloatBody with motion 0 is perfectly still and ignores kicks', () => {
   assert.deepEqual(b.pose(3.2, 0.8, -0.4, 0), { x: 0, y: 0, rotDeg: 0 });
 });
 test('HUD_FLOATS respect the amplitude bound and motionScale is 1 in Node', () => {
-  for (const f of Object.values(HUD_FLOATS)) assert.ok(1.35 * f.ampY <= 3 + 1e-9);
+  for (const [name, f] of Object.entries(HUD_FLOATS)) {
+    const ps = [f.periodX, f.periodY, f.periodRot];
+    for (const p of ps) assert.ok(p >= 5 && p <= 10, `${name} period ${p}`);
+    assert.ok(f.ampRotDeg >= 0.3 && f.ampRotDeg <= 0.9, `${name} rot`);
+    assert.ok(f.parallaxPx >= 5 && f.parallaxPx <= 7, `${name} parallax`);
+    assert.ok(1.35 * f.ampY >= 1.5 && 1.35 * f.ampY <= 3 + 1e-9, `${name} ampY`);
+    for (const a of ps) for (const b of ps) {
+      if (a <= b) continue;
+      const r = a / b;
+      assert.ok(Math.abs(r - Math.round(r)) > 0.02, `${name} periods ${a}/${b} near-multiple`);
+    }
+  }
   assert.equal(motionScale(), 1);
 });
