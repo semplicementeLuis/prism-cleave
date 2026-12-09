@@ -13,17 +13,29 @@ import type { RenderScene } from './renderer.js';
 import {
   COMBO_SLICE_COLOR,
   FRUIT_SPECS,
+  GEODE_FRENZY_THEMES,
+  GEODE_KINDS,
+  PLAYABLE_FRUITS,
+  RELIC_POWER_SPECS,
+  type ActivePowerState,
+  type BonusBanner,
   type CrystalShard,
   type FloatingText,
+  type FrenzyCoreVariant,
   type FruitEntity,
   type GameHudSnapshot,
   type GameMode,
   type GamePhase,
+  type GeodeEntity,
+  type GeodeFocusSnapshot,
+  type GeodeKind,
   type JuiceParticle,
   type LabTarget,
   type MenuAction,
   type PacingPhase,
+  type RelicPowerKind,
   type ShatterRing,
+  type ShellPlateShard,
   type SlashFlash,
   type TrailPoint,
   type WorldEvent,
@@ -35,7 +47,14 @@ import {
   relayoutCards,
   type RowLayout,
 } from './layout.js';
-import { WaveDirector, type LaunchPlanItem } from './waveDirector.js';
+import {
+  createGeodeSpawnParams,
+  GEODE_GRAVITY_FACTOR,
+  pickRelicPower,
+  solveBallisticLaunch,
+  WaveDirector,
+  type LaunchPlanItem,
+} from './waveDirector.js';
 
 export interface EngineCallbacks {
   onFeedback: (kind: number, intensity?: number) => void;
@@ -47,6 +66,8 @@ const STORAGE_BEST_CLASSIC = 'prism_cleave_best_classic';
 const STORAGE_BEST_ZEN = 'prism_cleave_best_zen';
 const LEGACY_BEST_CLASSIC = 'gyro_dojo_best_classic';
 const LEGACY_BEST_ZEN = 'gyro_dojo_best_zen';
+const MAX_ACTIVE_SHARDS = 84;
+const MAX_ACTIVE_PARTICLES = 160;
 
 interface StrokeSample {
   x: number;
@@ -57,6 +78,21 @@ interface StrokeSample {
 interface PendingLaunch {
   spawnAtSec: number;
   item: LaunchPlanItem;
+}
+
+interface FocusStateInternal {
+  geodeId: number;
+  kind: 'geode_frenzy' | 'geode_swarm';
+  hits: number;
+  swarmCount: number;
+  remainingSec: number;
+  durationSec: number;
+  lastHitMs: number;
+  hitPop: number;
+  recoilX: number;
+  recoilY: number;
+  recoilVx: number;
+  recoilVy: number;
 }
 
 export { computeClassicGameOverLayout, type ClassicGameOverLayout } from './layout.js';
@@ -85,6 +121,14 @@ export class FruitNinjaEngine {
   private nextId = 1;
   private entities: FruitEntity[] = [];
   private savedPlayingEntities: FruitEntity[] = [];
+  private geodes: GeodeEntity[] = [];
+  private savedPlayingGeodes: GeodeEntity[] = [];
+  private shellPlates: ShellPlateShard[] = [];
+  private focusState: FocusStateInternal | null = null;
+  private activePower: ActivePowerState | null = null;
+  private banner: BonusBanner | null = null;
+  private nextGeodeAtSec = 18;
+  private lastGeodeKind: GeodeKind | null = null;
   private events: WorldEvent[] = [];
   private pendingLaunches: PendingLaunch[] = [];
   private shards: CrystalShard[] = [];
@@ -238,6 +282,12 @@ export class FruitNinjaEngine {
 
   enterMenu(): void {
     this.savedPlayingEntities = [];
+    this.savedPlayingGeodes = [];
+    this.geodes = [];
+    this.shellPlates = [];
+    this.focusState = null;
+    this.activePower = null;
+    this.banner = null;
     this.pendingLaunches = [];
     this.waveDirector.reset();
     this.resumeSlowMoSec = 0;
@@ -248,6 +298,12 @@ export class FruitNinjaEngine {
     this.phase = 'lab';
     this.entities = [];
     this.savedPlayingEntities = [];
+    this.savedPlayingGeodes = [];
+    this.geodes = [];
+    this.shellPlates = [];
+    this.focusState = null;
+    this.activePower = null;
+    this.banner = null;
     this.pendingLaunches = [];
     this.shards = [];
     this.shatterRings = [];
@@ -284,6 +340,8 @@ export class FruitNinjaEngine {
   pauseGame(): void {
     if (this.phase !== 'playing') return;
     this.savedPlayingEntities = this.entities;
+    this.savedPlayingGeodes = this.geodes;
+    this.geodes = [];
     this.phase = 'paused';
     this.spawnPauseOrbs();
     this.emitHud();
@@ -293,6 +351,8 @@ export class FruitNinjaEngine {
     if (this.phase !== 'paused') return;
     this.entities = this.savedPlayingEntities;
     this.savedPlayingEntities = [];
+    this.geodes = this.savedPlayingGeodes;
+    this.savedPlayingGeodes = [];
     this.phase = 'playing';
     this.resumeSlowMoSec = 0.4;
     this.resetBladeStroke();
@@ -321,6 +381,14 @@ export class FruitNinjaEngine {
     this.pacingPhase = 'breather';
     this.entities = [];
     this.savedPlayingEntities = [];
+    this.geodes = [];
+    this.savedPlayingGeodes = [];
+    this.shellPlates = [];
+    this.focusState = null;
+    this.activePower = null;
+    this.banner = null;
+    this.lastGeodeKind = null;
+    this.nextGeodeAtSec = mode === 'zen' ? 13 + Math.random() * 4 : 18 + Math.random() * 5;
     this.pendingLaunches = [];
     this.shards = [];
     this.shatterRings = [];
@@ -553,6 +621,11 @@ export class FruitNinjaEngine {
     if (this.phase === 'gameover') return;
     this.phase = 'gameover';
     this.savedPlayingEntities = [];
+    this.savedPlayingGeodes = [];
+    this.geodes = [];
+    this.focusState = null;
+    this.activePower = null;
+    this.banner = null;
     this.pendingLaunches = [];
     if (this.mode === 'classic' && this.score > this.bestClassic) {
       this.bestClassic = this.score;
@@ -582,6 +655,7 @@ export class FruitNinjaEngine {
       vrZ: item.vrZ,
       spawnedAtMs: nowMs,
       enteredScreen: false,
+      isBonusFruit: item.isBonusFruit,
     });
   }
 
@@ -597,6 +671,7 @@ export class FruitNinjaEngine {
       height: this.height,
       elapsedSec: this.elapsedPlaySec,
       mode: this.mode,
+      frenzyActive: this.activePower?.kind === 'frenzy',
     });
 
     if (plan.pacingPhase === 'breather' && this.entities.some((e) => e.vy < 0)) {
@@ -616,6 +691,468 @@ export class FruitNinjaEngine {
       });
     }
     this.waveTimerSec = plan.nextWaveDelaySec;
+  }
+
+  spawnGeode(forcedKind?: GeodeKind, forcedRelicPower?: RelicPowerKind): GeodeEntity {
+    let kind = forcedKind;
+    if (!kind) {
+      const candidates = GEODE_KINDS.filter((k) => k !== this.lastGeodeKind);
+      const pool = candidates.length > 0 ? candidates : [...GEODE_KINDS];
+      kind = pool[Math.floor(Math.random() * pool.length)] ?? 'geode_frenzy';
+    }
+    this.lastGeodeKind = kind;
+
+    const launch = createGeodeSpawnParams(kind, this.width, this.height);
+    let color = '#2fe0a0';
+    let hex3d = 0x2fe0a0;
+    let coreVariant: FrenzyCoreVariant = 0;
+    let relicPower: RelicPowerKind | undefined;
+
+    if (kind === 'geode_frenzy') {
+      const theme = GEODE_FRENZY_THEMES[Math.floor(Math.random() * GEODE_FRENZY_THEMES.length)] ?? GEODE_FRENZY_THEMES[0];
+      color = theme.primary;
+      hex3d = theme.hex3d;
+      coreVariant = (Math.floor(Math.random() * 3) % 3) as FrenzyCoreVariant;
+    } else if (kind === 'geode_relic') {
+      relicPower = forcedRelicPower ?? pickRelicPower(this.mode, this.lives, this.maxLives);
+      const spec = RELIC_POWER_SPECS[relicPower];
+      color = spec.color;
+      hex3d = spec.hex3d;
+    }
+
+    // Never drop bombs in the same window as a geode
+    this.pendingLaunches = this.pendingLaunches.filter((pl) => pl.item.kind !== 'bomb');
+
+    const geode: GeodeEntity = {
+      id: this.nextId++,
+      kind,
+      x: launch.x,
+      y: launch.y,
+      vx: launch.vx,
+      vy: launch.vy,
+      radius: launch.radius,
+      rotX: Math.random() * Math.PI * 2,
+      rotY: Math.random() * Math.PI * 2,
+      rotZ: Math.random() * Math.PI * 2,
+      vrX: launch.vrX,
+      vrY: launch.vrY,
+      vrZ: launch.vrZ,
+      spawnedAtMs: performance.now(),
+      enteredScreen: false,
+      crackGlow: 0,
+      shellHidden: false,
+      brokenPlatesMask: 0,
+      visualScale: 1,
+      color,
+      hex3d,
+      coreVariant,
+      relicPower,
+    };
+    this.geodes.push(geode);
+    this.sound.playGeodeSpawn?.();
+    return geode;
+  }
+
+  private dissolveNonFocusEntities(): void {
+    for (const e of this.entities) {
+      if (e.menuAction) continue;
+      const col = e.kind === 'bomb' ? '#ff8a3d' : FRUIT_SPECS[e.kind].crystalPrimary;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const spd = 60 + Math.random() * 140;
+        this.particles.push({
+          x: e.x,
+          y: e.y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 20,
+          radius: 2.2 + Math.random() * 2.5,
+          color: col,
+          highlight: '#ffffff',
+          particleKind: 'spark',
+          life: 0.35 + Math.random() * 0.25,
+          maxLife: 0.6,
+        });
+      }
+    }
+    this.entities = this.entities.filter((e) => Boolean(e.menuAction));
+    this.pendingLaunches = [];
+  }
+
+  private trimEffectsBudget(): void {
+    if (this.shards.length > MAX_ACTIVE_SHARDS) {
+      this.shards.splice(0, this.shards.length - MAX_ACTIVE_SHARDS);
+    }
+    if (this.particles.length > MAX_ACTIVE_PARTICLES) {
+      this.particles.splice(0, this.particles.length - MAX_ACTIVE_PARTICLES);
+    }
+  }
+
+  private spawnPlateShard(g: GeodeEntity, plateIndex: number, dirX: number, dirY: number, speed: number): void {
+    this.shellPlates.push({
+      id: this.nextId++,
+      geodeKind: g.kind,
+      plateIndex,
+      x: g.x + dirX * g.radius * 0.25,
+      y: g.y + dirY * g.radius * 0.25,
+      z: (Math.random() - 0.5) * 40,
+      vx: dirX * speed + (Math.random() - 0.5) * 90,
+      vy: dirY * speed - 120 + (Math.random() - 0.5) * 80,
+      vz: (Math.random() - 0.35) * 340,
+      rotX: g.rotX,
+      rotY: g.rotY,
+      rotZ: g.rotZ,
+      vrX: (Math.random() - 0.5) * 10,
+      vrY: (Math.random() - 0.5) * 10,
+      vrZ: (Math.random() - 0.5) * 10,
+      scale: g.radius * 1.12 * g.visualScale,
+      life: 0.9 + Math.random() * 0.25,
+      maxLife: 1.15,
+    });
+  }
+
+  private chipOneShellPlate(g: GeodeEntity, ux: number, uy: number): void {
+    for (let i = 0; i < 6; i++) {
+      if ((g.brokenPlatesMask & (1 << i)) === 0) {
+        g.brokenPlatesMask |= 1 << i;
+        const ang = (i / 6) * Math.PI * 2;
+        const dirX = ux * 0.55 + Math.cos(ang) * 0.45;
+        const dirY = uy * 0.55 + Math.sin(ang) * 0.45;
+        this.spawnPlateShard(g, i, dirX, dirY, 260 + Math.random() * 140);
+        return;
+      }
+    }
+  }
+
+  private spawnShellPlateExplosion(g: GeodeEntity): void {
+    for (let i = 0; i < 6; i++) {
+      if ((g.brokenPlatesMask & (1 << i)) !== 0) continue;
+      const a = (i / 6) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      this.spawnPlateShard(g, i, Math.cos(a), Math.sin(a), 310 + Math.random() * 240);
+    }
+    g.brokenPlatesMask = 0b111111;
+  }
+
+  private emitGeodeHitVfx(
+    g: GeodeEntity,
+    ux: number,
+    uy: number,
+    hitX: number,
+    hitY: number,
+    rockCount: number,
+    crystalCount: number,
+    sparkCount: number,
+  ): void {
+    for (let i = 0; i < rockCount + crystalCount; i++) {
+      const isRock = i < rockCount;
+      const a = Math.random() * Math.PI * 2;
+      const spd = 120 + Math.random() * 300;
+      this.shards.push({
+        id: this.nextId++,
+        kind: 'pomegranate',
+        variant: (i % 2) as 0 | 1,
+        geodeKind: g.kind,
+        isRockShard: isRock,
+        tintHex: g.hex3d,
+        x: hitX + (Math.random() - 0.5) * g.radius * 0.35,
+        y: hitY + (Math.random() - 0.5) * g.radius * 0.35,
+        z: (Math.random() - 0.5) * g.radius * 0.6,
+        vx: Math.cos(a) * spd + ux * 110,
+        vy: Math.sin(a) * spd + uy * 110 - 60,
+        vz: (Math.random() - 0.45) * 320,
+        rotX: Math.random() * Math.PI * 2,
+        rotY: Math.random() * Math.PI * 2,
+        rotZ: Math.random() * Math.PI * 2,
+        vrX: (Math.random() - 0.5) * 14,
+        vrY: (Math.random() - 0.5) * 14,
+        vrZ: (Math.random() - 0.5) * 14,
+        scale: g.radius * (isRock ? 0.55 + Math.random() * 0.35 : 0.48 + Math.random() * 0.4),
+        life: 0.75 + Math.random() * 0.4,
+        maxLife: 1.15,
+      });
+    }
+
+    for (let i = 0; i < sparkCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 110 + Math.random() * 280;
+      this.particles.push({
+        x: hitX,
+        y: hitY,
+        vx: Math.cos(a) * spd + ux * 80,
+        vy: Math.sin(a) * spd + uy * 80 - 20,
+        radius: 2.4 + Math.random() * 3.6,
+        color: i % 3 === 0 ? '#ffffff' : g.color,
+        highlight: '#ffffff',
+        particleKind: 'spark',
+        life: 0.35 + Math.random() * 0.3,
+        maxLife: 0.65,
+      });
+    }
+
+    const chord = g.radius * g.visualScale * 0.85;
+    this.flashes.push({
+      ax: g.x - ux * chord,
+      ay: g.y - uy * chord,
+      bx: g.x + ux * chord,
+      by: g.y + uy * chord,
+      color: g.color,
+      life: 0.16,
+      maxLife: 0.16,
+    });
+    this.trimEffectsBudget();
+  }
+
+  private showBonusBanner(headline: string, detail: string, color: string, durationSec = 2.0): void {
+    this.banner = { headline, detail, color, life: durationSec, maxLife: durationSec };
+  }
+
+  private activateRelicPower(power: RelicPowerKind): void {
+    const spec = RELIC_POWER_SPECS[power];
+    if (power === 'reset_lives') {
+      this.lives = this.maxLives;
+      this.events.push({ type: 'livesRestored', lives: this.lives });
+      this.showBonusBanner('3 VITE!', 'RINASCITA PRISMA', spec.color);
+      this.emitHud();
+    } else if (power === 'time_bonus') {
+      this.timeLeftSec = Math.min(99, this.timeLeftSec + 8);
+      this.showBonusBanner('+8 SECONDI', 'DILATAZIONE ZEN', spec.color);
+      this.emitHud();
+    } else {
+      this.activePower = {
+        kind: power,
+        label: spec.label,
+        hudLabel: spec.hudLabel,
+        color: spec.color,
+        hex3d: spec.hex3d,
+        remainingSec: spec.durationSec,
+        durationSec: spec.durationSec,
+      };
+      if (power === 'frenzy') {
+        this.pendingLaunches = this.pendingLaunches.filter((pl) => pl.item.kind !== 'bomb');
+        this.entities = this.entities.filter((e) => {
+          if (e.kind !== 'bomb') return true;
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2;
+            this.particles.push({
+              x: e.x,
+              y: e.y,
+              vx: Math.cos(a) * 140,
+              vy: Math.sin(a) * 140,
+              radius: 3,
+              color: spec.color,
+              highlight: '#ffffff',
+              particleKind: 'spark',
+              life: 0.4,
+              maxLife: 0.4,
+            });
+          }
+          return false;
+        });
+        this.waveTimerSec = Math.min(this.waveTimerSec, 0.25);
+      }
+      const bannerMap: Record<RelicPowerKind, { headline: string; detail: string }> = {
+        slow_mo: { headline: 'RALLENTATO', detail: `CRONO-STASI · ${spec.durationSec}s` },
+        frenzy: { headline: 'DOPPIA FRUTTA', detail: `FRENESIA · ZERO BOMBE · ${spec.durationSec}s` },
+        double_points: { headline: 'PUNTI ×2', detail: `RISONANZA PRISMATICA · ${spec.durationSec}s` },
+        wide_blade: { headline: 'LAMA AMPIA', detail: `TAGLIO POTENZIATO · ${spec.durationSec}s` },
+        combo_extend: { headline: 'COMBO ×2+', detail: `CATENA CRISTALLINA · ${spec.durationSec}s` },
+        reset_lives: { headline: '3 VITE!', detail: 'RINASCITA PRISMA' },
+        time_bonus: { headline: '+8 SECONDI', detail: 'DILATAZIONE ZEN' },
+      };
+      const copy = bannerMap[power];
+      this.showBonusBanner(copy.headline, copy.detail, spec.color);
+    }
+
+    this.sound.playGeodeShatter?.('geode_relic');
+    this.sound.playPowerUp?.(power);
+    this.callbacks.onFeedback(FEEDBACK_COMBO, 0.9);
+    this.shakeStrength = Math.max(this.shakeStrength, 10);
+    this.screenFlashColor = spec.color;
+    this.screenFlashAlpha = 0.22;
+  }
+
+  private sliceGeode(
+    g: GeodeEntity,
+    ux: number,
+    uy: number,
+    hitX: number,
+    hitY: number,
+    nowMs: number,
+  ): boolean {
+    if (g.kind === 'geode_relic') {
+      this.spawnShellPlateExplosion(g);
+      this.emitGeodeHitVfx(g, ux, uy, hitX, hitY, 6, 12, 22);
+      this.shatterRings.push({
+        x: g.x,
+        y: g.y,
+        radius: g.radius * 0.45,
+        maxRadius: g.radius * 3.1,
+        color: g.color,
+        angle: Math.atan2(uy, ux),
+        life: 0.34,
+        maxLife: 0.34,
+      });
+      this.activateRelicPower(g.relicPower ?? 'double_points');
+      return true;
+    }
+
+    // geode_frenzy or geode_swarm -> Focus Mode
+    if (!this.focusState) {
+      this.dissolveNonFocusEntities();
+      this.geodes = [g];
+      const dur = g.kind === 'geode_frenzy' ? 2.8 : 2.5;
+      this.focusState = {
+        geodeId: g.id,
+        kind: g.kind,
+        hits: 1,
+        swarmCount: 5,
+        remainingSec: dur,
+        durationSec: dur,
+        lastHitMs: nowMs,
+        hitPop: 1,
+        recoilX: 0,
+        recoilY: 0,
+        recoilVx: clamp(ux * 180, -240, 240),
+        recoilVy: clamp(uy * 180, -240, 240),
+      };
+      g.vx = 0;
+      g.vy = 0;
+      g.crackGlow = 0.22;
+      g.vrX = clamp(-uy * 2.8, -4.5, 4.5);
+      g.vrY = clamp(ux * 3.2, -4.5, 4.5);
+      g.vrZ = clamp((ux - uy) * 1.4, -3.0, 3.0);
+      this.emitGeodeHitVfx(g, ux, uy, hitX, hitY, 1, 0, 4);
+      this.shakeStrength = Math.max(this.shakeStrength, 2.2);
+      this.sound.playGeodeFocusHit?.(1);
+      this.callbacks.onFeedback(FEEDBACK_SLICE, 0.8);
+      return false;
+    }
+
+    if (this.focusState.geodeId !== g.id) {
+      return false;
+    }
+    if (nowMs - this.focusState.lastHitMs < 55) {
+      return false;
+    }
+
+    this.focusState.hits++;
+    this.focusState.lastHitMs = nowMs;
+    this.focusState.hitPop = 1;
+    this.focusState.recoilVx = clamp(this.focusState.recoilVx + ux * 240, -320, 320);
+    this.focusState.recoilVy = clamp(this.focusState.recoilVy + uy * 240, -320, 320);
+    if (this.focusState.kind === 'geode_swarm') {
+      this.focusState.swarmCount = Math.min(15, 5 + Math.floor(this.focusState.hits / 2));
+    }
+    g.crackGlow = clamp(0.18 + this.focusState.hits * 0.055, 0.18, 1.0);
+    g.vrX = clamp(g.vrX - uy * 3.2, -5.0, 5.0);
+    g.vrY = clamp(g.vrY + ux * 3.6, -5.5, 5.5);
+    g.vrZ = clamp(g.vrZ + (ux - uy) * 1.2, -3.5, 3.5);
+
+    if (this.focusState.hits % 3 === 0 && this.focusState.hits <= 12) {
+      this.chipOneShellPlate(g, ux, uy);
+    }
+
+    this.emitGeodeHitVfx(g, ux, uy, hitX, hitY, 1, 0, 4);
+    this.shakeStrength = Math.max(this.shakeStrength, 1.8);
+    this.sound.playGeodeFocusHit?.(this.focusState.hits);
+    this.callbacks.onFeedback(FEEDBACK_SLICE, Math.min(1, 0.45 + this.focusState.hits * 0.03));
+    return false;
+  }
+
+  private shatterFocusedGeode(g: GeodeEntity, focus: FocusStateInternal, nowMs: number): void {
+    this.spawnShellPlateExplosion(g);
+    this.shatterRings.push({
+      x: g.x,
+      y: g.y,
+      radius: g.radius * 0.5,
+      maxRadius: g.radius * 3.4,
+      color: g.color,
+      angle: 0,
+      life: 0.38,
+      maxLife: 0.38,
+    });
+    this.sound.playGeodeShatter?.(g.kind);
+    this.callbacks.onFeedback(FEEDBACK_COMBO, 1);
+    this.hitstopUntilMs = nowMs + 65;
+    this.shakeStrength = 14;
+    this.screenFlashColor = g.color;
+    this.screenFlashAlpha = 0.28;
+
+    this.geodes = this.geodes.filter((it) => it.id !== g.id);
+    this.focusState = null;
+
+    if (g.kind === 'geode_frenzy') {
+      // Shatter inner crystals simultaneously with the broken shell — zero lingering crystal!
+      this.emitGeodeHitVfx(g, 1, 0, g.x, g.y, 4, 18, 24);
+      const mult = this.activePower?.kind === 'double_points' ? 2 : 1;
+      const bonus = (focus.hits + Math.floor(focus.hits * 0.5)) * mult;
+      this.score += bonus;
+      this.events.push({ type: 'slice', x: g.x, y: g.y, color: g.color, points: bonus });
+      this.emitHud();
+      this.showBonusBanner(`+${bonus} PUNTI`, `GEOIDE FURIA · ${focus.hits} TAGLI`, g.color);
+      this.resumeSlowMoSec = 0.25;
+      this.waveTimerSec = 0.85;
+      return;
+    }
+
+    // geode_swarm: shatter cleanly and schedule staggered bonus fruits from edges/bottom (no center clump, no insta-slice)
+    this.emitGeodeHitVfx(g, 1, 0, g.x, g.y, 4, 14, 20);
+
+    const count = focus.swarmCount;
+    const minDim = Math.min(this.width, this.height);
+    const stepDelay = 0.14;
+    const initialDelay = 0.38;
+    for (let i = 0; i < count; i++) {
+      const kind = PLAYABLE_FRUITS[Math.floor(Math.random() * PLAYABLE_FRUITS.length)] ?? 'watermelon';
+      const radius = minDim * FRUIT_SPECS[kind].baseRadius;
+      const lane = i % 3;
+      let x0: number;
+      let y0: number;
+      let apexX: number;
+      if (lane === 0) {
+        // Left flank volley
+        x0 = -radius * 0.6;
+        y0 = this.height * (0.62 + Math.random() * 0.14);
+        apexX = this.width * (0.38 + Math.random() * 0.34);
+      } else if (lane === 1) {
+        // Right flank volley
+        x0 = this.width + radius * 0.6;
+        y0 = this.height * (0.62 + Math.random() * 0.14);
+        apexX = this.width * (0.28 + Math.random() * 0.34);
+      } else {
+        // Bottom geode rim arc
+        x0 = this.width * (0.22 + Math.random() * 0.56);
+        y0 = this.height + radius + 20;
+        apexX = this.width * (0.18 + Math.random() * 0.64);
+      }
+      const apexY = this.height * (0.18 + (i % 3) * 0.06 + Math.random() * 0.04);
+      const sol = solveBallisticLaunch(this.width, this.height, x0, y0, apexX, apexY);
+      const travelDir = sol.vx >= 0 ? 1 : -1;
+      const item: LaunchPlanItem = {
+        delaySec: initialDelay + i * stepDelay,
+        kind,
+        x: x0,
+        y: y0,
+        vx: sol.vx,
+        vy: sol.vy,
+        radius,
+        vrX: (Math.random() - 0.5) * 3.4,
+        vrY: (Math.random() - 0.5) * 4.0,
+        vrZ: travelDir * (1.2 + Math.random() * 1.4),
+        formation: 'side_volley',
+        apexX: sol.apexX,
+        apexY: sol.apexY,
+        tApex: sol.tApex,
+        launchAngleDeg: sol.launchAngleDeg,
+        isBonusFruit: true,
+      };
+      this.pendingLaunches.push({
+        spawnAtSec: this.elapsedPlaySec + item.delaySec,
+        item,
+      });
+    }
+
+    this.showBonusBanner(`+${count} FRUTTI`, 'SCIAME BONUS · TAGLIALI AL VOLO', g.color);
+    this.waveTimerSec = Math.max(2.0, initialDelay + count * stepDelay + 0.9);
   }
 
   private sliceEntity(
@@ -668,8 +1205,8 @@ export class FruitNinjaEngine {
       0.95,
     );
 
-    // 28 real 3D crystal shards driven by exact cut plane, side of cut, and blade velocity
-    const shardCount = 28;
+    // Adaptive 3D crystal shards driven by exact cut plane, side of cut, and blade velocity
+    const shardCount = this.shards.length >= 60 ? 6 : this.shards.length >= 36 ? 12 : 20;
     for (let i = 0; i < shardCount; i++) {
       const rFrac = Math.pow(Math.random(), 0.55) * entity.radius * 0.78;
       const pAng = Math.random() * Math.PI * 2;
@@ -722,8 +1259,9 @@ export class FruitNinjaEngine {
     });
 
     // Directional prismatic sparks & shard dust emitted from impact line along blade vector
-    for (let i = 0; i < 22; i++) {
-      const coneSpread = (Math.random() - 0.5) * (i < 14 ? 0.95 : Math.PI * 2);
+    const sparkCount = this.particles.length >= 120 ? 8 : 16;
+    for (let i = 0; i < sparkCount; i++) {
+      const coneSpread = (Math.random() - 0.5) * (i < Math.floor(sparkCount * 0.65) ? 0.95 : Math.PI * 2);
       const a = sliceAngle + coneSpread;
       const spd = (120 + Math.random() * 340) * (0.65 + speedFactor * 0.55);
       this.particles.push({
@@ -761,6 +1299,7 @@ export class FruitNinjaEngine {
     });
 
     // Subtle world-only shake (zero hitstop on single cuts so cursor never stutters!)
+    this.trimEffectsBudget();
     this.shakeStrength = Math.max(this.shakeStrength, 3.5);
 
     const soundIntensity = clamp(0.75 + (speedFactor - 0.35) * 0.28, 0.72, 1.18);
@@ -775,15 +1314,18 @@ export class FruitNinjaEngine {
 
     // Gameplay scoring + combo tracking
     this.fruitsSliced++;
-    this.score += spec.points;
-    this.events.push({ type: 'slice', x: entity.x, y: entity.y, color: spec.crystalPrimary, points: spec.points });
+    const mult = this.activePower?.kind === 'double_points' ? 2 : 1;
+    const points = spec.points * mult;
+    this.score += points;
+    this.events.push({ type: 'slice', x: entity.x, y: entity.y, color: spec.crystalPrimary, points });
+    const comboWindowMs = this.activePower?.kind === 'combo_extend' ? 520 : 170;
     if (nowMs <= this.comboWindowEndMs) {
       this.comboCount++;
       this.comboCenterX = (this.comboCenterX + entity.x) * 0.5;
       this.comboCenterY = (this.comboCenterY + entity.y) * 0.5;
     } else {
       this.comboCount = 1;
-      this.comboWindowEndMs = nowMs + 170;
+      this.comboWindowEndMs = nowMs + comboWindowMs;
       this.comboCenterX = entity.x;
       this.comboCenterY = entity.y;
     }
@@ -796,7 +1338,7 @@ export class FruitNinjaEngine {
         x: entity.x,
         y: entity.y - 14,
         vy: -55,
-        text: `+${spec.points} MELOGRANO!`,
+        text: `+${points} ${spec.label.toUpperCase()}!`,
         color: spec.crystalPrimary,
         size: 28,
         life: 0.85,
@@ -842,8 +1384,11 @@ export class FruitNinjaEngine {
   }
 
   private flushCombo(nowMs: number): void {
-    if (this.comboCount >= 3 && nowMs > this.comboWindowEndMs) {
-      const bonus = this.comboCount;
+    const comboExtend = this.activePower?.kind === 'combo_extend';
+    const minCombo = comboExtend ? 2 : 3;
+    if (this.comboCount >= minCombo && nowMs > this.comboWindowEndMs) {
+      const mult = this.activePower?.kind === 'double_points' ? 2 : 1;
+      const bonus = (this.comboCount + (comboExtend ? 2 : 0)) * mult;
       this.score += bonus;
       this.events.push({ type: 'slice', x: this.comboCenterX, y: this.comboCenterY, color: COMBO_SLICE_COLOR, points: bonus });
       this.maxCombo = Math.max(this.maxCombo, this.comboCount);
@@ -976,6 +1521,38 @@ export class FruitNinjaEngine {
       );
 
       if (segLen >= 5 || (segLen >= 2.5 && bladeSpeedPx >= 240)) {
+        const wideBlade = this.activePower?.kind === 'wide_blade';
+
+        // Geode collision
+        if (this.phase === 'playing' && this.geodes.length > 0) {
+          const geodeSurvivors: GeodeEntity[] = [];
+          for (const g of this.geodes) {
+            const geodeHitR = g.radius * g.visualScale * (wideBlade ? 1.25 : 1.05);
+            const gRes = segmentCircleIntersect(
+              this.prevBladeX,
+              this.prevBladeY,
+              bladeX,
+              bladeY,
+              g.x,
+              g.y,
+              geodeHitR,
+            );
+            if (gRes.hit) {
+              const consumed = this.sliceGeode(g, ux, uy, gRes.hitX, gRes.hitY, nowMs);
+              if (!consumed) geodeSurvivors.push(g);
+            } else {
+              geodeSurvivors.push(g);
+            }
+          }
+          if (this.focusState) {
+            const focusId = this.focusState.geodeId;
+            const focused = this.geodes.find((it) => it.id === focusId);
+            this.geodes = focused ? [focused] : geodeSurvivors;
+          } else {
+            this.geodes = geodeSurvivors;
+          }
+        }
+
         const survivors: FruitEntity[] = [];
         let phaseTransitioned = false;
         for (const entity of this.entities) {
@@ -983,12 +1560,8 @@ export class FruitNinjaEngine {
             survivors.push(entity);
             continue;
           }
-          const hitRadius =
-            entity.kind === 'bomb'
-              ? entity.radius * 0.78
-              : entity.kind === 'banana'
-                ? entity.radius * 0.94
-                : entity.radius * 0.98;
+          const wideMult = wideBlade && entity.kind !== 'bomb' ? 1.55 : 1.0;
+          const hitRadius = entity.radius * FRUIT_SPECS[entity.kind].hitRadiusScale * wideMult;
           const res = segmentCircleIntersect(
             this.prevBladeX,
             this.prevBladeY,
@@ -1059,6 +1632,9 @@ export class FruitNinjaEngine {
     const isPaused = this.phase === 'paused';
     const inHitstop = nowMs < this.hitstopUntilMs;
     let timeScale = inHitstop ? 0.12 : 1.0;
+    if (!isPaused && this.activePower?.kind === 'slow_mo') {
+      timeScale *= 0.48;
+    }
     if (!isPaused && this.resumeSlowMoSec > 0) {
       const progress = 1 - clamp(this.resumeSlowMoSec / 0.4, 0, 1);
       timeScale *= 0.25 + 0.75 * progress;
@@ -1069,36 +1645,91 @@ export class FruitNinjaEngine {
     const gravity = this.height * 1.12;
 
     if (this.phase === 'playing' && !inHitstop) {
-      this.elapsedPlaySec += simDt;
       this.flushCombo(nowMs);
 
-      if (this.mode === 'zen' && this.elapsedPlaySec >= 1.0) {
-        const prevSec = Math.ceil(this.timeLeftSec);
-        this.timeLeftSec -= simDt;
-        if (Math.ceil(this.timeLeftSec) !== prevSec) this.emitHud();
-        if (this.timeLeftSec <= 0) {
-          this.timeLeftSec = 0;
-          this.triggerGameOver();
-        }
-      }
+      if (this.focusState) {
+        // Focus Mode: Zen countdown and wave launches pause while focusing on the geode
+        const focus = this.focusState;
+        const g = this.geodes.find((it) => it.id === focus.geodeId);
+        if (!g) {
+          this.focusState = null;
+        } else {
+          // Damped spring recoil driven by blade strikes
+          const ax = -220 * focus.recoilX - 18 * focus.recoilVx;
+          const ay = -220 * focus.recoilY - 18 * focus.recoilVy;
+          focus.recoilVx += ax * dtSec;
+          focus.recoilVy += ay * dtSec;
+          focus.recoilX = clamp(focus.recoilX + focus.recoilVx * dtSec, -44, 44);
+          focus.recoilY = clamp(focus.recoilY + focus.recoilVy * dtSec, -44, 44);
 
-      if (this.phase === 'playing') {
-        // Materialize staggered pending launches
-        if (this.pendingLaunches.length > 0) {
-          const remainingLaunches: PendingLaunch[] = [];
-          for (const pl of this.pendingLaunches) {
-            if (pl.spawnAtSec <= this.elapsedPlaySec) {
-              this.materializeLaunchItem(pl.item, nowMs);
-            } else {
-              remainingLaunches.push(pl);
-            }
+          const targetX = this.width * 0.5 + focus.recoilX;
+          const targetY = this.height * 0.48 + focus.recoilY;
+          const pull = 1 - Math.exp(-10 * dtSec);
+          g.x += (targetX - g.x) * pull;
+          g.y += (targetY - g.y) * pull;
+          focus.hitPop = Math.max(0, focus.hitPop - dtSec * 8);
+          g.visualScale = 1.24 + focus.hitPop * 0.055;
+          g.rotX += g.vrX * dtSec;
+          g.rotY += g.vrY * dtSec;
+          g.rotZ += g.vrZ * dtSec;
+          const damp = Math.pow(0.14, dtSec);
+          g.vrX *= damp;
+          g.vrY *= damp;
+          g.vrZ *= damp;
+
+          focus.remainingSec -= dtSec;
+          if (focus.remainingSec <= 0) {
+            this.shatterFocusedGeode(g, focus, nowMs);
           }
-          this.pendingLaunches = remainingLaunches;
+        }
+      } else {
+        this.elapsedPlaySec += simDt;
+
+        if (this.activePower) {
+          this.activePower.remainingSec -= dtSec;
+          if (this.activePower.remainingSec <= 0) {
+            this.activePower = null;
+          }
         }
 
-        this.waveTimerSec -= simDt;
-        if (this.waveTimerSec <= 0 && this.pendingLaunches.length === 0) {
-          this.scheduleNextWave();
+        if (this.mode === 'zen' && this.elapsedPlaySec >= 1.0) {
+          const prevSec = Math.ceil(this.timeLeftSec);
+          this.timeLeftSec -= simDt;
+          if (Math.ceil(this.timeLeftSec) !== prevSec) this.emitHud();
+          if (this.timeLeftSec <= 0) {
+            this.timeLeftSec = 0;
+            this.triggerGameOver();
+          }
+        }
+
+        if (this.phase === 'playing') {
+          if (this.pendingLaunches.length > 0) {
+            const remainingLaunches: PendingLaunch[] = [];
+            for (const pl of this.pendingLaunches) {
+              if (pl.spawnAtSec <= this.elapsedPlaySec) {
+                this.materializeLaunchItem(pl.item, nowMs);
+              } else {
+                remainingLaunches.push(pl);
+              }
+            }
+            this.pendingLaunches = remainingLaunches;
+          }
+
+          // Spawn a closed geode when cooldown elapses and no bombs/powers/geodes are active
+          if (
+            !this.activePower &&
+            this.geodes.length === 0 &&
+            this.elapsedPlaySec >= this.nextGeodeAtSec &&
+            !this.entities.some((e) => e.kind === 'bomb')
+          ) {
+            this.spawnGeode();
+            this.nextGeodeAtSec = this.elapsedPlaySec + (this.mode === 'zen' ? 16 : 24) + Math.random() * 7;
+          }
+
+          this.waveTimerSec -= simDt;
+          if (this.waveTimerSec <= 0 && this.pendingLaunches.length === 0) {
+            this.scheduleNextWave();
+          }
         }
       }
     }
@@ -1146,7 +1777,7 @@ export class FruitNinjaEngine {
       }
 
       if (e.y > this.height + e.radius * 2.2 && e.vy > 0) {
-        if (this.phase === 'playing' && this.mode === 'classic' && e.kind !== 'bomb' && e.enteredScreen) {
+        if (this.phase === 'playing' && this.mode === 'classic' && e.kind !== 'bomb' && !e.isBonusFruit && e.enteredScreen) {
           this.lives = Math.max(0, this.lives - 1);
           this.events.push({ type: 'lifeLost', lives: this.lives });
           this.sound.playMiss();
@@ -1180,6 +1811,44 @@ export class FruitNinjaEngine {
     }
 
     if (!isPaused) {
+      // Update non-focused flying geodes (never deduct lives if missed)
+      if (!this.focusState && this.geodes.length > 0) {
+        const remainingGeodes: GeodeEntity[] = [];
+        for (const g of this.geodes) {
+          g.x += g.vx * simDt;
+          g.y += g.vy * simDt;
+          g.vy += gravity * GEODE_GRAVITY_FACTOR * simDt;
+          g.rotX += g.vrX * simDt;
+          g.rotY += g.vrY * simDt;
+          g.rotZ += g.vrZ * simDt;
+          if (g.x > g.radius * 0.2 && g.x < this.width - g.radius * 0.2 && g.y < this.height - g.radius * 0.4) {
+            g.enteredScreen = true;
+          }
+          if (g.y > this.height + g.radius * 2.4 && g.vy > 0) continue;
+          remainingGeodes.push(g);
+        }
+        this.geodes = remainingGeodes;
+      }
+
+      // Update exploding basalt shell plates
+      if (this.shellPlates.length > 0) {
+        const remainingPlates: ShellPlateShard[] = [];
+        for (const p of this.shellPlates) {
+          p.x += p.vx * simDt;
+          p.y += p.vy * simDt;
+          p.z += p.vz * simDt;
+          p.vy += gravity * 0.85 * simDt;
+          p.rotX += p.vrX * simDt;
+          p.rotY += p.vrY * simDt;
+          p.rotZ += p.vrZ * simDt;
+          p.life -= simDt;
+          if (p.life > 0 && p.y < this.height + 220) {
+            remainingPlates.push(p);
+          }
+        }
+        this.shellPlates = remainingPlates;
+      }
+
       // Update exploding 3D crystal shards
       const remainingShards: CrystalShard[] = [];
       for (const s of this.shards) {
@@ -1228,6 +1897,13 @@ export class FruitNinjaEngine {
       return ft.life > 0;
     });
 
+    if (!isPaused && this.banner) {
+      this.banner.life -= dtSec;
+      if (this.banner.life <= 0) {
+        this.banner = null;
+      }
+    }
+
     if (this.shakeStrength > 0.1) {
       this.shakeX = (Math.random() - 0.5) * 2 * this.shakeStrength;
       this.shakeY = (Math.random() - 0.5) * 2 * this.shakeStrength;
@@ -1241,6 +1917,26 @@ export class FruitNinjaEngine {
     if (this.screenFlashAlpha > 0) {
       this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - dtSec * 1.6);
     }
+
+    const focusedGeode = this.focusState
+      ? this.geodes.find((it) => it.id === this.focusState?.geodeId) ?? null
+      : null;
+    const focusSnapshot: GeodeFocusSnapshot | null =
+      this.focusState && focusedGeode
+        ? {
+            geodeId: focusedGeode.id,
+            kind: this.focusState.kind,
+            x: focusedGeode.x,
+            y: focusedGeode.y,
+            radius: focusedGeode.radius * focusedGeode.visualScale,
+            color: focusedGeode.color,
+            hits: this.focusState.hits,
+            swarmCount: this.focusState.swarmCount,
+            hitPop: this.focusState.hitPop,
+            remainingSec: Math.max(0, this.focusState.remainingSec),
+            durationSec: this.focusState.durationSec,
+          }
+        : null;
 
     return {
       width: this.width,
@@ -1263,6 +1959,13 @@ export class FruitNinjaEngine {
       showLabOverlay,
       events: this.events,
       frozenEntities: this.phase === 'paused' ? this.savedPlayingEntities : [],
+      geodes: this.geodes,
+      shellPlates: this.shellPlates,
+      accentLightColor: focusedGeode?.hex3d ?? this.activePower?.hex3d ?? 0x7b5cff,
+      focus: focusSnapshot,
+      activePower: this.activePower ? { ...this.activePower } : null,
+      banner: this.banner ? { ...this.banner } : null,
+      wideBladeActive: this.activePower?.kind === 'wide_blade',
     };
   }
 }

@@ -68,7 +68,7 @@ export function ControllerPage() {
     best: 0,
   });
 
-  const [holdMode, setHoldMode] = useState(false);
+  const [holdMode, setHoldMode] = useState(true);
   const [touchDown, setTouchDown] = useState(false);
   const [sensitivity, setSensitivity] = useState<SensitivityPreset>('medium');
   const [phoneAudio, setPhoneAudio] = useState(false);
@@ -82,7 +82,7 @@ export function ControllerPage() {
   const soundRef = useRef<SoundEngine | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
-  const holdModeRef = useRef(false);
+  const holdModeRef = useRef(true);
   const touchDownRef = useRef(false);
   const halfFovRef = useRef(SENSITIVITY_FOV.medium);
   const phoneAudioRef = useRef(false);
@@ -179,7 +179,7 @@ export function ControllerPage() {
 
     const sendCurrentPacket = (force = false) => {
       const now = performance.now();
-      if (!force && now - lastSentMs < 13) return;
+      if (!force && now - lastSentMs < 7.5) return;
       lastSentMs = now;
 
       let flags = 0;

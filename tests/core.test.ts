@@ -4,7 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { FruitNinjaEngine } from '../src/client/games/fruitNinja/engine.js';
-import { FRUIT_SPECS } from '../src/client/games/fruitNinja/types.js';
+import {
+  FRUIT_SPECS,
+  GEODE_FRENZY_THEMES,
+  GEODE_KINDS,
+  PLAYABLE_FRUITS,
+  RELIC_POWER_SPECS,
+  type FruitKind,
+  type RelicPowerKind,
+} from '../src/client/games/fruitNinja/types.js';
 import { evaluateRollercoaster, WaveDirector } from '../src/client/games/fruitNinja/waveDirector.js';
 import { ControllerPipeline } from '../src/client/input/controllerPipeline.js';
 import type { SoundEngine } from '../src/client/audio/soundEngine.js';
@@ -399,4 +407,148 @@ test('FruitNinjaEngine preserves 3D Game Over crystal orbs when losing the 3rd l
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
     }
   }
+});
+
+test('ControllerPipeline.tick extrapolates cursor smoothly between sensor packets', () => {
+  const pipeline = new ControllerPipeline();
+  const q0 = quatFromDeviceOrientation(0, 30, 0);
+  const q1 = quatFromDeviceOrientation(-12, 30, 0);
+
+  const pkt = (q: typeof q0, seq: number, ms: number) => ({
+    flags: 0,
+    seq,
+    timestampMs: ms,
+    qx: q.x,
+    qy: q.y,
+    qz: q.z,
+    qw: q.w,
+    rotAlpha: 0,
+    rotBeta: 0,
+    rotGamma: 0,
+    linAccelMag: 0,
+    halfFovXDeg: 28,
+  });
+
+  pipeline.ingestSensorPacket(pkt(q0, 1, 1000), 1000);
+  pipeline.ingestSensorPacket(pkt(q1, 2, 1016), 1016);
+  const xAtPacket = pipeline.state.x;
+  assert.ok(pipeline.state.vx > 0);
+
+  pipeline.tick(1024);
+  assert.ok(pipeline.state.x > xAtPacket, `expected tick(1024) to advance x past ${xAtPacket}, got ${pipeline.state.x}`);
+});
+
+test('ControllerPipeline.ingestSensorPacket preserves cursor position when suppressRecenter is true', () => {
+  const pipeline = new ControllerPipeline();
+  const q0 = quatFromDeviceOrientation(0, 30, 0);
+  const qOff = quatFromDeviceOrientation(-14, 30, 0);
+
+  const pkt = (q: typeof q0, seq: number, ms: number, flags = 0) => ({
+    flags,
+    seq,
+    timestampMs: ms,
+    qx: q.x,
+    qy: q.y,
+    qz: q.z,
+    qw: q.w,
+    rotAlpha: 0,
+    rotBeta: 0,
+    rotGamma: 0,
+    linAccelMag: 0,
+    halfFovXDeg: 28,
+  });
+
+  pipeline.ingestSensorPacket(pkt(q0, 1, 1000), 1000);
+  pipeline.ingestSensorPacket(pkt(qOff, 2, 1016), 1016);
+  const xBefore = pipeline.state.x;
+  assert.ok(xBefore > 0.55);
+
+  const didRecenter = pipeline.ingestSensorPacket(pkt(qOff, 3, 1032, 0b100), 1032, {
+    suppressRecenter: true,
+  });
+  assert.equal(didRecenter, false);
+  assert.ok(pipeline.state.x > 0.55);
+});
+
+test('ControllerPipeline smooths bursty packet arrival without snapping cursor on ingest', () => {
+  const pipeline = new ControllerPipeline();
+  const q0 = quatFromDeviceOrientation(0, 30, 0);
+  const q1 = quatFromDeviceOrientation(-8, 30, 0);
+  const q2 = quatFromDeviceOrientation(-14, 30, 0);
+
+  const pkt = (q: typeof q0, seq: number, sensorMs: number) => ({
+    flags: 0,
+    seq,
+    timestampMs: sensorMs,
+    qx: q.x,
+    qy: q.y,
+    qz: q.z,
+    qw: q.w,
+    rotAlpha: 0,
+    rotBeta: 0,
+    rotGamma: 0,
+    linAccelMag: 0,
+    halfFovXDeg: 28,
+  });
+
+  pipeline.ingestSensorPacket(pkt(q0, 1, 1000), 1000);
+  pipeline.ingestSensorPacket(pkt(q1, 2, 1016), 1016);
+  pipeline.tick(1024);
+  const xBeforeBurst = pipeline.state.x;
+
+  // Simulate Wi-Fi burst: packet 3 arrives late at host (1035ms) with sensor timestamp 1032ms
+  pipeline.ingestSensorPacket(pkt(q2, 3, 1032), 1035);
+  assert.equal(pipeline.state.x, xBeforeBurst);
+
+  pipeline.tick(1042);
+  assert.ok(pipeline.state.x > xBeforeBurst);
+});
+
+test('Phase 1: all 12 playable crystal fruits have specs, GLB assets, and appear in WaveDirector', () => {
+  assert.equal(PLAYABLE_FRUITS.length, 12);
+
+  for (const kind of Object.keys(FRUIT_SPECS) as FruitKind[]) {
+    const spec = FRUIT_SPECS[kind];
+    assert.ok(spec.scaleBoost > 0, `${kind} must have positive scaleBoost`);
+    assert.ok(spec.hitRadiusScale > 0, `${kind} must have positive hitRadiusScale`);
+    const glbPath = path.resolve(process.cwd(), 'public/models', `crystal_${kind}.glb`);
+    assert.ok(fs.existsSync(glbPath), `missing GLB asset: ${glbPath}`);
+    const stat = fs.statSync(glbPath);
+    assert.ok(stat.size > 2000, `GLB asset too small (${stat.size} B): ${glbPath}`);
+  }
+
+  const director = new WaveDirector();
+  const rng = createDeterministicRng(2026);
+  const seen = new Set<FruitKind>();
+  let elapsed = 0;
+  for (let w = 0; w < 45; w++) {
+    const plan = director.planNextWave({ width: 1280, height: 720, elapsedSec: elapsed, mode: 'classic', rng });
+    for (const item of plan.items) {
+      if (item.kind !== 'bomb') seen.add(item.kind);
+    }
+    elapsed += Math.max(0.8, plan.nextWaveDelaySec);
+  }
+  for (const kind of PLAYABLE_FRUITS) {
+    assert.ok(seen.has(kind), `WaveDirector did not spawn playable fruit: ${kind}`);
+  }
+});
+
+test('Phase 2: all 3 closed geode GLBs exist and geode/relic catalogs are complete', () => {
+  assert.equal(GEODE_KINDS.length, 3);
+  assert.equal(GEODE_FRENZY_THEMES.length, 4);
+
+  for (const gKind of GEODE_KINDS) {
+    const glbPath = path.resolve(process.cwd(), 'public/models', `${gKind}.glb`);
+    assert.ok(fs.existsSync(glbPath), `missing geode GLB asset: ${glbPath}`);
+    const stat = fs.statSync(glbPath);
+    assert.ok(stat.size > 5000, `geode GLB asset too small (${stat.size} B): ${glbPath}`);
+  }
+
+  const powers = Object.keys(RELIC_POWER_SPECS) as RelicPowerKind[];
+  assert.equal(powers.length, 7);
+  assert.deepEqual([...RELIC_POWER_SPECS.reset_lives.modes], ['classic']);
+  assert.deepEqual([...RELIC_POWER_SPECS.time_bonus.modes], ['zen']);
+
+  const zenPowers = powers.filter((p) => RELIC_POWER_SPECS[p].modes.includes('zen'));
+  assert.ok(zenPowers.length >= 6, `expected at least 6 powers in Zen mode, got ${zenPowers.length}`);
 });

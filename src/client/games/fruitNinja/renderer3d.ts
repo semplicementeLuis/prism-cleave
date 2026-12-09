@@ -3,11 +3,44 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FloatBody, HUD_FLOATS, motionScale } from '../../world/floatBody.js';
 import { CARD_PARALLAX, cardCavityOutline, cardRockOutline, geodeCardRect } from '../../world/geodeCard.js';
 import type { RenderScene } from './renderer.js';
-import { CARD_FRUIT_FRAC, CARD_HOVER_SCALE, FRUIT_SPECS, type FruitKind } from './types.js';
+import {
+  CARD_FRUIT_FRAC,
+  CARD_HOVER_SCALE,
+  FRUIT_SPECS,
+  GEODE_KINDS,
+  type FruitKind,
+  type GeodeKind,
+} from './types.js';
 
 interface LoadedAssetPack {
   whole: THREE.Object3D;
   shards: THREE.Object3D[];
+}
+
+interface LoadedGeodePack {
+  shells: THREE.Object3D[];
+  vein: THREE.Object3D | null;
+  cores: THREE.Object3D[];
+  rockShards: THREE.Object3D[];
+  crystalShards: THREE.Object3D[];
+}
+
+interface GeodeNodeEntry {
+  kind: GeodeKind;
+  obj: THREE.Group;
+  shellsGroup: THREE.Group;
+  vein: THREE.Object3D | null;
+  cores: THREE.Object3D[];
+  veinMats: THREE.MeshStandardMaterial[];
+  crystalMats: THREE.MeshPhysicalMaterial[];
+  edgeMats: THREE.LineBasicMaterial[];
+  dynamicMats: THREE.Material[];
+  frozen: boolean;
+  lastHex3d: number;
+  lastCrackGlow: number;
+  lastShellHidden: boolean;
+  lastBrokenPlatesMask: number;
+  lastCoreVariant: number;
 }
 
 /** Meteorite bomb: outer iron, core, and the orange glow of its cracks (spec §4.4). */
@@ -21,7 +54,7 @@ const FROZEN_DIM = 0.55;
 
 type NodeEntry = { obj: THREE.Object3D; frozen: boolean };
 
-const ALL_KINDS: FruitKind[] = ['watermelon', 'banana', 'orange', 'pomegranate', 'bomb'];
+const ALL_KINDS = Object.keys(FRUIT_SPECS) as FruitKind[];
 
 /**
  * Real-time Three.js WebGL 3D Renderer for PRISM CLEAVE.
@@ -42,6 +75,7 @@ export class Fruit3DRenderer {
 
   private width = 1280;
   private height = 720;
+  private maxDpr = 1.5;
   private disposed = false;
   /** prefers-reduced-motion, read once (same as the 2D renderer): card rise vs fade. */
   private readonly motion = motionScale();
@@ -49,10 +83,16 @@ export class Fruit3DRenderer {
   private exposureLastMs = -1;
 
   private assets = new Map<FruitKind, LoadedAssetPack>();
+  private geodeAssets = new Map<GeodeKind, LoadedGeodePack>();
   private wholeNodes = new Map<number, NodeEntry & { kind: FruitKind }>();
-  private shardNodes = new Map<number, NodeEntry & { key: string }>();
+  private geodeNodes = new Map<number, GeodeNodeEntry>();
+  private plateNodes = new Map<number, NodeEntry & { key: string }>();
+  private shardNodes = new Map<number, NodeEntry & { key: string; tintMat?: THREE.Material[] }>();
   private activeWholeIds = new Set<number>();
+  private activeGeodeIds = new Set<number>();
+  private activePlateIds = new Set<number>();
   private activeShardIds = new Set<number>();
+  private readonly accentTargetColor = new THREE.Color(0x7b5cff);
   /** Pause: original material → dimmed clone, and back (swapping restores the exact originals). */
   private dimmedOf = new Map<THREE.Material, THREE.Material>();
   private originalOf = new Map<THREE.Material, THREE.Material>();
@@ -63,8 +103,15 @@ export class Fruit3DRenderer {
   private occluderFloats = new Map<number, FloatBody>();
   private occluderMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true });
 
+  private pauseBlurRT: THREE.WebGLRenderTarget | null = null;
+  private pauseBlurRT2: THREE.WebGLRenderTarget | null = null;
+  private pauseBlurScene: THREE.Scene | null = null;
+  private pauseBlurCam: THREE.OrthographicCamera | null = null;
+  private pauseBlurMat: THREE.ShaderMaterial | null = null;
+  private pauseBlurQuad: THREE.Mesh | null = null;
+
   private loadedCount = 0;
-  private totalCount = ALL_KINDS.length;
+  private totalCount = ALL_KINDS.length + GEODE_KINDS.length;
   private onLoadProgress?: (loaded: number, total: number) => void;
 
   constructor(canvas: HTMLCanvasElement, onLoadProgress?: (loaded: number, total: number) => void) {
@@ -171,6 +218,236 @@ export class Fruit3DRenderer {
         },
       );
     }
+
+    for (const gKind of GEODE_KINDS) {
+      const url = `/models/${gKind}.glb`;
+      loader.load(
+        url,
+        (gltf) => {
+          if (this.disposed) return;
+          const pack = this.extractGeodePack(gltf.scene);
+          this.geodeAssets.set(gKind, pack);
+          this.loadedCount++;
+          this.onLoadProgress?.(this.loadedCount, this.totalCount);
+        },
+        undefined,
+        (err) => {
+          console.warn(`[Fruit3DRenderer] Failed loading ${url}:`, err);
+          this.loadedCount++;
+          this.onLoadProgress?.(this.loadedCount, this.totalCount);
+        },
+      );
+    }
+  }
+
+  private extractGeodePack(root: THREE.Group): LoadedGeodePack {
+    const shellPairs: Array<{ idx: number; obj: THREE.Object3D }> = [];
+    let vein: THREE.Object3D | null = null;
+    const coreSlots: Array<{ idx: number; obj: THREE.Object3D }> = [];
+    const rockShards: THREE.Object3D[] = [];
+    const crystalShards: THREE.Object3D[] = [];
+
+    for (const obj of root.children) {
+      const n = obj.name.toLowerCase();
+      if (n.startsWith('shell_')) {
+        const idx = Number.parseInt(n.slice(6), 10) || 0;
+        shellPairs.push({ idx, obj });
+      } else if (n.startsWith('vein')) {
+        vein = obj;
+      } else if (n.startsWith('core_spires') || n.startsWith('innercrystals')) {
+        coreSlots.push({ idx: 0, obj });
+      } else if (n.startsWith('core_starburst')) {
+        coreSlots.push({ idx: 1, obj });
+      } else if (n.startsWith('core_cathedral')) {
+        coreSlots.push({ idx: 2, obj });
+      } else if (n.includes('rockshard')) {
+        rockShards.push(obj);
+      } else if (n.includes('crystalshard')) {
+        crystalShards.push(obj);
+      }
+    }
+
+    shellPairs.sort((a, b) => a.idx - b.idx);
+    coreSlots.sort((a, b) => a.idx - b.idx);
+
+    const prepGeodeObj = (obj: THREE.Object3D, role: 'rock' | 'vein' | 'crystal', addEdges: boolean): THREE.Object3D => {
+      const wrapper = new THREE.Group();
+      const clone = obj.clone(true);
+      clone.position.set(0, 0, 0);
+      clone.rotation.set(0, 0, 0);
+      clone.scale.set(1, 1, 1);
+      this.enhanceGeodeMaterials(clone, role, addEdges);
+      wrapper.add(clone);
+      return wrapper;
+    };
+
+    return {
+      shells: shellPairs.map((p) => prepGeodeObj(p.obj, 'rock', false)),
+      vein: vein ? prepGeodeObj(vein, 'vein', false) : null,
+      cores: coreSlots.map((c) => prepGeodeObj(c.obj, 'crystal', true)),
+      rockShards: rockShards.map((s) => prepGeodeObj(s, 'rock', false)),
+      crystalShards: crystalShards.map((s) => prepGeodeObj(s, 'crystal', true)),
+    };
+  }
+
+  private enhanceGeodeMaterials(root: THREE.Object3D, defaultRole: 'rock' | 'vein' | 'crystal', addEdges: boolean): void {
+    root.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(node.material) ? node.material : [node.material];
+      let hasCrystal = false;
+      const upgraded = mats.map((m) => {
+        const std = m as THREE.MeshStandardMaterial;
+        const mName = (std.name || '').toLowerCase();
+        if (mName.includes('rock') || defaultRole === 'rock') {
+          const mat = new THREE.MeshStandardMaterial({
+            color: 0x1e1a26,
+            roughness: 0.78,
+            metalness: 0.1,
+            emissive: new THREE.Color(0x0b0814),
+            emissiveIntensity: 0.16,
+            flatShading: true,
+          });
+          mat.userData.geodeRole = 'rock';
+          return mat;
+        }
+        if (mName.includes('vein') || defaultRole === 'vein') {
+          const col = std.color ? std.color.clone() : new THREE.Color(0xff2a6d);
+          const mat = new THREE.MeshStandardMaterial({
+            color: col,
+            emissive: col.clone(),
+            emissiveIntensity: 1.5,
+            roughness: 0.18,
+            flatShading: true,
+          });
+          mat.userData.geodeRole = 'vein';
+          return mat;
+        }
+        hasCrystal = true;
+        const isAlt = mName.includes('crystalalt');
+        const baseHex = isAlt ? 0xfbbf24 : 0xff2a6d;
+        const col = std.color && !isAlt ? std.color.clone() : new THREE.Color(baseHex);
+        const phys = new THREE.MeshPhysicalMaterial({
+          color: col,
+          roughness: 0.05,
+          metalness: 0.25,
+          ior: 1.78,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.03,
+          iridescence: 0.35,
+          iridescenceIOR: 1.48,
+          iridescenceThicknessRange: [160, 380],
+          envMapIntensity: 1.9,
+          transparent: true,
+          opacity: 0.93,
+          side: THREE.FrontSide,
+          flatShading: true,
+          emissive: col.clone(),
+          emissiveIntensity: 0.45,
+        });
+        phys.userData.geodeRole = isAlt ? 'crystal_alt' : 'crystal';
+        return phys;
+      });
+
+      node.material = Array.isArray(node.material) ? upgraded : upgraded[0];
+      if (addEdges && hasCrystal) {
+        const edgesGeo = new THREE.EdgesGeometry(node.geometry, 20);
+        const edgeMat = new THREE.LineBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.48,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        edgeMat.userData.geodeRole = 'edge';
+        node.add(new THREE.LineSegments(edgesGeo, edgeMat));
+      }
+    });
+  }
+
+  private createGeodeNode(kind: GeodeKind, pack: LoadedGeodePack): GeodeNodeEntry {
+    const obj = new THREE.Group();
+    const shellsGroup = new THREE.Group();
+    const veinMats: THREE.MeshStandardMaterial[] = [];
+    const crystalMats: THREE.MeshPhysicalMaterial[] = [];
+    const edgeMats: THREE.LineBasicMaterial[] = [];
+    const dynamicMats: THREE.Material[] = [];
+
+    for (const s of pack.shells) {
+      shellsGroup.add(s.clone(true));
+    }
+    obj.add(shellsGroup);
+
+    const cloneDynamic = (src: THREE.Object3D): THREE.Object3D => {
+      const c = src.clone(true);
+      c.traverse((node) => {
+        if (node instanceof THREE.Mesh) {
+          const mats = Array.isArray(node.material) ? node.material : [node.material];
+          const cloned = mats.map((m) => {
+            const role = m.userData?.geodeRole;
+            if (role === 'vein' || role === 'crystal' || role === 'crystal_alt') {
+              const cm = m.clone();
+              cm.userData.geodeRole = role;
+              dynamicMats.push(cm);
+              if (role === 'vein' && cm instanceof THREE.MeshStandardMaterial) {
+                veinMats.push(cm);
+              } else if (role === 'crystal' && cm instanceof THREE.MeshPhysicalMaterial) {
+                crystalMats.push(cm);
+              }
+              return cm;
+            }
+            return m;
+          });
+          node.material = Array.isArray(node.material) ? cloned : cloned[0];
+        } else if (node instanceof THREE.LineSegments && node.material instanceof THREE.LineBasicMaterial) {
+          const em = node.material.clone();
+          dynamicMats.push(em);
+          edgeMats.push(em);
+          node.material = em;
+        }
+      });
+      return c;
+    };
+
+    const vein = pack.vein ? cloneDynamic(pack.vein) : null;
+    if (vein) obj.add(vein);
+
+    const cores = pack.cores.map((core) => {
+      const c = cloneDynamic(core);
+      obj.add(c);
+      return c;
+    });
+
+    this.scene.add(obj);
+    return {
+      kind,
+      obj,
+      shellsGroup,
+      vein,
+      cores,
+      veinMats,
+      crystalMats,
+      edgeMats,
+      dynamicMats,
+      frozen: false,
+      lastHex3d: -1,
+      lastCrackGlow: -1,
+      lastShellHidden: false,
+      lastBrokenPlatesMask: -1,
+      lastCoreVariant: -1,
+    };
+  }
+
+  private disposeGeodeNode(entry: GeodeNodeEntry): void {
+    this.scene.remove(entry.obj);
+    for (const m of entry.dynamicMats) {
+      const d = this.dimmedOf.get(m);
+      if (d) {
+        d.dispose();
+        this.dimmedOf.delete(m);
+        this.originalOf.delete(d);
+      }
+      m.dispose();
+    }
   }
 
   private extractPack(root: THREE.Group, kind: FruitKind): LoadedAssetPack {
@@ -235,29 +512,29 @@ export class Fruit3DRenderer {
           });
         }
 
-        const jewelPalette: Record<FruitKind, { outer: number; core: number; emissive: number }> = {
-          watermelon: { outer: 0x00b850, core: 0xe60038, emissive: 0x007a32 },
-          banana: { outer: 0xffaa00, core: 0xffcc00, emissive: 0xc26d00 },
-          orange: { outer: 0xff4800, core: 0xff6b00, emissive: 0xc22b00 },
-          pomegranate: { outer: 0xd90036, core: 0xff004c, emissive: 0x8f0024 },
-          bomb: BOMB,
-        };
-        const pal = jewelPalette[kind];
-
+        const pal = spec.material3d;
         const stdCol = std.color ? std.color.clone() : new THREE.Color(pal.outer);
-        const isGreenLeaf = kind === 'orange' && stdCol.g > stdCol.r * 1.1;
+        const matName = (std.name || '').toLowerCase();
+        const isAccent =
+          matName.includes('accent') ||
+          matName.includes('leaf') ||
+          matName.includes('crown') ||
+          (kind === 'orange' && stdCol.g > stdCol.r * 1.1);
         const isRubyShard = kind === 'watermelon' && isShard && stdCol.r > stdCol.g * 1.1;
-        const baseCol = isGreenLeaf
-          ? new THREE.Color(0x00b84c)
-          : isRubyShard
-            ? new THREE.Color(pal.core)
-            : new THREE.Color(isShard ? pal.core : pal.outer);
+        const isCore = matName.includes('core') || isRubyShard;
 
-        const emCol = isGreenLeaf
-          ? new THREE.Color(0x006628)
-          : isRubyShard
-            ? new THREE.Color(0x990024)
-            : new THREE.Color(isShard ? pal.core : pal.emissive);
+        let baseCol: THREE.Color;
+        let emCol: THREE.Color;
+        if (isAccent && pal.accent !== undefined) {
+          baseCol = new THREE.Color(pal.accent);
+          emCol = new THREE.Color(pal.accentEmissive ?? pal.accent);
+        } else if (isCore || (isShard && !matName.includes('outer'))) {
+          baseCol = new THREE.Color(pal.core);
+          emCol = new THREE.Color(isRubyShard ? 0x990024 : isShard ? pal.core : pal.emissive);
+        } else {
+          baseCol = new THREE.Color(pal.outer);
+          emCol = new THREE.Color(pal.emissive);
+        }
 
         const phys = new THREE.MeshPhysicalMaterial({
           color: baseCol,
@@ -308,10 +585,19 @@ export class Fruit3DRenderer {
     });
   }
 
+  setMaxDpr(maxDpr: number): void {
+    const clamped = Math.max(1, Math.min(1.5, maxDpr));
+    if (Math.abs(this.maxDpr - clamped) < 0.01) return;
+    this.maxDpr = clamped;
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(this.width, this.height, false);
+  }
+
   resize(width: number, height: number): void {
     this.width = Math.max(320, width);
     this.height = Math.max(240, height);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.width, this.height, false);
 
@@ -398,6 +684,9 @@ export class Fruit3DRenderer {
     this.exposure = target > this.exposure ? Math.min(target, this.exposure + step) : Math.max(target, this.exposure - step);
     this.renderer.toneMappingExposure = this.exposure;
 
+    this.accentTargetColor.setHex(sceneData.accentLightColor ?? 0x7b5cff);
+    this.accentLight.color.lerp(this.accentTargetColor, Math.min(1, Math.max(0.01, dt * 6)));
+
     // Pause: the frozen world is a dimmed backdrop pushed back in depth. Its world x/y/scale are
     // multiplied by k = (camZ - z) / camZ, so it projects to exactly the same screen px; depth-only
     // occluders over the cards (between the backdrop and the card fruit) keep the cards in front.
@@ -426,7 +715,7 @@ export class Fruit3DRenderer {
         this.setFrozenLook(entry, frozen);
 
         const hover = e.hoverAmount ?? 0;
-        const scaleBoost = (e.kind === 'banana' ? 1.18 : 1.08) * (1 + hover * 0.05);
+        const scaleBoost = FRUIT_SPECS[e.kind].scaleBoost * (1 + hover * 0.05);
         const z = frozen ? frozenZ : e.menuAction ? -16 + hover * 10 : hover * 12;
         const k = (camZ - z) / camZ;
         entry.obj.position.set(this.toWorldX(e.x, shakeX) * k, this.toWorldY(e.y, shakeY) * k, z);
@@ -442,22 +731,165 @@ export class Fruit3DRenderer {
       }
     }
 
-    // 2. Sync Exploding 3D Crystal Shards (frozen in pause: same backdrop treatment)
-    const activeShardIds = this.activeShardIds;
-    activeShardIds.clear();
-    for (const s of sceneData.shards) {
-      activeShardIds.add(s.id);
-      const pack = this.assets.get(s.kind);
-      const template = pack?.shards[s.variant] ?? pack?.shards[0];
+    // 1b. Sync Closed / Focused / Cracked 3D Geodes
+    const activeGeodeIds = this.activeGeodeIds;
+    activeGeodeIds.clear();
+    for (const g of sceneData.geodes ?? []) {
+      activeGeodeIds.add(g.id);
+      const pack = this.geodeAssets.get(g.kind);
+      if (!pack) continue;
+
+      let entry = this.geodeNodes.get(g.id);
+      if (!entry || entry.kind !== g.kind) {
+        if (entry) this.disposeGeodeNode(entry);
+        entry = this.createGeodeNode(g.kind, pack);
+        this.geodeNodes.set(g.id, entry);
+      }
+
+      if (entry.lastHex3d !== g.hex3d) {
+        entry.lastHex3d = g.hex3d;
+        for (const vm of entry.veinMats) {
+          vm.color.setHex(g.hex3d);
+          vm.emissive.setHex(g.hex3d);
+        }
+        for (const cm of entry.crystalMats) {
+          cm.color.setHex(g.hex3d);
+          cm.emissive.setHex(g.hex3d);
+        }
+        for (const em of entry.edgeMats) {
+          em.color.setHex(g.hex3d).lerp(new THREE.Color(0xffffff), 0.45);
+        }
+      }
+
+      if (
+        entry.lastCrackGlow !== g.crackGlow ||
+        entry.lastShellHidden !== g.shellHidden ||
+        entry.lastBrokenPlatesMask !== g.brokenPlatesMask
+      ) {
+        entry.lastCrackGlow = g.crackGlow;
+        entry.lastShellHidden = g.shellHidden;
+        entry.lastBrokenPlatesMask = g.brokenPlatesMask;
+        entry.shellsGroup.visible = !g.shellHidden;
+        entry.shellsGroup.children.forEach((ch, i) => {
+          ch.visible = !g.shellHidden && (g.brokenPlatesMask & (1 << i)) === 0;
+        });
+        const brokenCount =
+          ((g.brokenPlatesMask >> 0) & 1) +
+          ((g.brokenPlatesMask >> 1) & 1) +
+          ((g.brokenPlatesMask >> 2) & 1) +
+          ((g.brokenPlatesMask >> 3) & 1) +
+          ((g.brokenPlatesMask >> 4) & 1) +
+          ((g.brokenPlatesMask >> 5) & 1);
+        if (entry.vein) entry.vein.visible = !g.shellHidden && brokenCount < 3;
+        for (const vm of entry.veinMats) {
+          vm.emissiveIntensity = 1.2 + g.crackGlow * 3.8;
+        }
+        for (const cm of entry.crystalMats) {
+          cm.emissiveIntensity = 0.42 + g.crackGlow * 0.75 + (g.shellHidden ? 0.55 : 0);
+        }
+      }
+
+      const coreIdx = entry.cores.length > 0 ? g.coreVariant % entry.cores.length : 0;
+      if (entry.lastCoreVariant !== coreIdx) {
+        entry.lastCoreVariant = coreIdx;
+        entry.cores.forEach((c, idx) => {
+          c.visible = idx === coreIdx;
+        });
+      }
+
+      this.setFrozenLook(entry, paused);
+
+      const z = paused ? frozenZ : 10;
+      const k = (camZ - z) / camZ;
+      entry.obj.position.set(this.toWorldX(g.x, shakeX) * k, this.toWorldY(g.y, shakeY) * k, z);
+      entry.obj.scale.setScalar(g.radius * 1.12 * g.visualScale * k);
+      entry.obj.rotation.order = 'XYZ';
+      entry.obj.rotation.set(g.rotX, g.rotY, g.rotZ);
+    }
+    for (const [id, entry] of this.geodeNodes) {
+      if (!activeGeodeIds.has(id)) {
+        this.disposeGeodeNode(entry);
+        this.geodeNodes.delete(id);
+      }
+    }
+
+    // 1c. Sync Exploding Basalt Shell Plates (Shell_0..Shell_5 flying off cracked geodes)
+    const activePlateIds = this.activePlateIds;
+    activePlateIds.clear();
+    for (const p of sceneData.shellPlates ?? []) {
+      activePlateIds.add(p.id);
+      const pack = this.geodeAssets.get(p.geodeKind);
+      const template = pack?.shells[p.plateIndex % Math.max(1, pack.shells.length)];
       if (!template) continue;
 
-      const key = `${s.kind}_s${s.variant}`;
-      let entry = this.shardNodes.get(s.id);
+      const key = `${p.geodeKind}_p${p.plateIndex}`;
+      let entry = this.plateNodes.get(p.id);
       if (!entry || entry.key !== key) {
         if (entry) this.scene.remove(entry.obj);
         const obj = template.clone(true);
         this.scene.add(obj);
         entry = { key, obj, frozen: false };
+        this.plateNodes.set(p.id, entry);
+      }
+      this.setFrozenLook(entry, paused);
+
+      const lifeRatio = Math.max(0, Math.min(1, p.life / p.maxLife));
+      const popScale = lifeRatio < 0.25 ? lifeRatio / 0.25 : 1.0;
+      const z = paused ? frozenZ + Math.max(-150, Math.min(150, p.z)) : p.z;
+      const k = paused ? (camZ - z) / camZ : 1;
+      entry.obj.position.set(this.toWorldX(p.x, shakeX) * k, this.toWorldY(p.y, shakeY) * k, z);
+      entry.obj.scale.setScalar(p.scale * popScale * k);
+      entry.obj.rotation.order = 'XYZ';
+      entry.obj.rotation.set(p.rotX, p.rotY, p.rotZ);
+    }
+    for (const [id, entry] of this.plateNodes) {
+      if (!activePlateIds.has(id)) {
+        this.scene.remove(entry.obj);
+        this.plateNodes.delete(id);
+      }
+    }
+
+    // 2. Sync Exploding 3D Crystal Shards (frozen in pause: same backdrop treatment)
+    const activeShardIds = this.activeShardIds;
+    activeShardIds.clear();
+    for (const s of sceneData.shards) {
+      activeShardIds.add(s.id);
+      let template: THREE.Object3D | undefined;
+      if (s.geodeKind) {
+        const gPack = this.geodeAssets.get(s.geodeKind);
+        const pool = s.isRockShard ? gPack?.rockShards : gPack?.crystalShards;
+        template = pool && pool.length > 0 ? pool[s.variant % pool.length] : undefined;
+      } else {
+        const pack = this.assets.get(s.kind);
+        template = pack?.shards[s.variant] ?? pack?.shards[0];
+      }
+      if (!template) continue;
+
+      const key = s.geodeKind
+        ? `${s.geodeKind}_${s.isRockShard ? 'r' : 'c'}${s.variant}_${s.tintHex ?? 0}`
+        : `${s.kind}_s${s.variant}`;
+      let entry = this.shardNodes.get(s.id);
+      if (!entry || entry.key !== key) {
+        if (entry) {
+          this.scene.remove(entry.obj);
+          entry.tintMat?.forEach((m) => m.dispose());
+        }
+        const obj = template.clone(true);
+        const tintMat: THREE.Material[] = [];
+        if (s.geodeKind && !s.isRockShard && s.tintHex !== undefined) {
+          const hex = s.tintHex;
+          obj.traverse((node) => {
+            if (node instanceof THREE.Mesh && node.material instanceof THREE.MeshPhysicalMaterial) {
+              const cm = node.material.clone();
+              cm.color.setHex(hex);
+              cm.emissive.setHex(hex);
+              tintMat.push(cm);
+              node.material = cm;
+            }
+          });
+        }
+        this.scene.add(obj);
+        entry = { key, obj, frozen: false, tintMat: tintMat.length > 0 ? tintMat : undefined };
         this.shardNodes.set(s.id, entry);
       }
       this.setFrozenLook(entry, paused);
@@ -474,6 +906,7 @@ export class Fruit3DRenderer {
     for (const [id, entry] of this.shardNodes) {
       if (!activeShardIds.has(id)) {
         this.scene.remove(entry.obj);
+        entry.tintMat?.forEach((m) => m.dispose());
         this.shardNodes.delete(id);
       }
     }
@@ -519,7 +952,122 @@ export class Fruit3DRenderer {
     }
     for (let i = used; i < this.occluders.length; i++) this.occluders[i].visible = false;
 
+    const hasFrozenBackdrop = paused && (sceneData.frozenEntities.length > 0 || sceneData.shards.length > 0);
+    if (!hasFrozenBackdrop) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    const blur = this.ensurePauseBlur(this.width, this.height);
+    // Pass 1: render only frozen fruits & shards (with card occluders active so cards hide fruit behind them)
+    for (const entry of this.wholeNodes.values()) {
+      if (!entry.frozen) entry.obj.visible = false;
+    }
+
+    this.renderer.setRenderTarget(blur.rt);
+    this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
+
+    // Pass 1b: horizontal separable Gaussian blur -> rt2
+    blur.mat.uniforms.uTex.value = blur.rt.texture;
+    (blur.mat.uniforms.uDir.value as THREE.Vector2).set(1 / blur.bw, 0);
+    this.renderer.setRenderTarget(blur.rt2);
+    this.renderer.clear();
+    this.renderer.render(blur.scene, blur.cam);
+    this.renderer.setRenderTarget(null);
+
+    // Pass 2: vertical Gaussian blur onto main framebuffer, then sharp pause-card fruits on top
+    for (const entry of this.wholeNodes.values()) {
+      entry.obj.visible = !entry.frozen;
+    }
+    for (const entry of this.shardNodes.values()) {
+      entry.obj.visible = false;
+    }
+
+    blur.mat.uniforms.uTex.value = blur.rt2.texture;
+    (blur.mat.uniforms.uDir.value as THREE.Vector2).set(0, 1 / blur.bh);
+
+    this.renderer.clear();
+    this.renderer.autoClear = false;
+    this.renderer.render(blur.scene, blur.cam);
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.autoClear = true;
+
+    for (const entry of this.wholeNodes.values()) entry.obj.visible = true;
+    for (const entry of this.shardNodes.values()) entry.obj.visible = true;
+  }
+
+  private ensurePauseBlur(width: number, height: number): {
+    rt: THREE.WebGLRenderTarget;
+    rt2: THREE.WebGLRenderTarget;
+    bw: number;
+    bh: number;
+    scene: THREE.Scene;
+    cam: THREE.OrthographicCamera;
+    mat: THREE.ShaderMaterial;
+  } {
+    const bw = Math.max(240, Math.floor(width * 0.75));
+    const bh = Math.max(180, Math.floor(height * 0.75));
+    const rtOpts = {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+    };
+    if (!this.pauseBlurRT) {
+      this.pauseBlurRT = new THREE.WebGLRenderTarget(bw, bh, rtOpts);
+      this.pauseBlurRT2 = new THREE.WebGLRenderTarget(bw, bh, rtOpts);
+    } else if (this.pauseBlurRT.width !== bw || this.pauseBlurRT.height !== bh) {
+      this.pauseBlurRT.setSize(bw, bh);
+      this.pauseBlurRT2?.setSize(bw, bh);
+    }
+
+    if (!this.pauseBlurScene || !this.pauseBlurCam || !this.pauseBlurMat) {
+      this.pauseBlurScene = new THREE.Scene();
+      this.pauseBlurCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      this.pauseBlurMat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        uniforms: {
+          uTex: { value: this.pauseBlurRT.texture },
+          uDir: { value: new THREE.Vector2(1 / bw, 0) },
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = vec4(position.xy, 0.0, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uTex;
+          uniform vec2 uDir;
+          varying vec2 vUv;
+          void main() {
+            vec4 c = texture2D(uTex, vUv) * 0.227027;
+            vec2 o1 = uDir * 1.384615;
+            vec2 o2 = uDir * 3.230769;
+            c += texture2D(uTex, vUv + o1) * 0.316216;
+            c += texture2D(uTex, vUv - o1) * 0.316216;
+            c += texture2D(uTex, vUv + o2) * 0.070270;
+            c += texture2D(uTex, vUv - o2) * 0.070270;
+            gl_FragColor = c;
+          }
+        `,
+      });
+      this.pauseBlurQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.pauseBlurMat);
+      this.pauseBlurScene.add(this.pauseBlurQuad);
+    }
+
+    return {
+      rt: this.pauseBlurRT,
+      rt2: this.pauseBlurRT2!,
+      bw,
+      bh,
+      scene: this.pauseBlurScene,
+      cam: this.pauseBlurCam,
+      mat: this.pauseBlurMat,
+    };
   }
 
   /** Swap a node's materials to their dimmed clones (frozen) or back to the exact originals. */
@@ -550,10 +1098,18 @@ export class Fruit3DRenderer {
 
   dispose(): void {
     this.disposed = true;
+    for (const entry of this.geodeNodes.values()) this.disposeGeodeNode(entry);
+    this.geodeNodes.clear();
+    for (const entry of this.shardNodes.values()) entry.tintMat?.forEach((m) => m.dispose());
+    this.shardNodes.clear();
     for (const d of this.dimmedOf.values()) d.dispose();
     for (const g of this.occluderGeos.values()) g.dispose();
     for (const g of this.rimOccluderGeos.values()) g.dispose();
     this.occluderMat.dispose();
+    this.pauseBlurRT?.dispose();
+    this.pauseBlurRT2?.dispose();
+    this.pauseBlurMat?.dispose();
+    this.pauseBlurQuad?.geometry.dispose();
     this.envRT.dispose();
     this.pmrem.dispose();
     this.renderer.dispose();

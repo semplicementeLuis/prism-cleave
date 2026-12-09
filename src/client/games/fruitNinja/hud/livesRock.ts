@@ -165,10 +165,16 @@ export class LivesRock {
     }
 
     for (const ev of scene.events) {
-      if (ev.type !== 'lifeLost') continue;
-      this.lose(Math.max(0, ev.lives));
+      if (ev.type === 'lifeLost') {
+        this.lose(Math.max(0, ev.lives));
+      } else if (ev.type === 'livesRestored') {
+        this.restore(Math.min(COUNT, Math.max(0, ev.lives)));
+      }
     }
     if (next < this.lives) this.lose(next); // safety net: lives dropped without an event
+    else if (next > this.lives && !act.newGame && hud.mode === 'classic' && hud.phase === 'playing') {
+      this.restore(Math.min(COUNT, next));
+    }
 
     if (act.eject.length > 0) {
       // game over with gems still set (a bomb): the slab must leave empty
@@ -203,6 +209,22 @@ export class LivesRock {
     this.lives = Math.min(this.lives, next);
   }
 
+  private restore(next: number): void {
+    const target = Math.min(COUNT, Math.max(0, next));
+    const missing: number[] = [];
+    for (let i = 0; i < target; i++) {
+      const g = this.gems[i];
+      if (g && g.mode !== 'set' && g.mode !== 'rise') {
+        missing.push(i);
+      }
+    }
+    if (missing.length > 0) {
+      this.pendingEjects = this.pendingEjects.filter((p) => !missing.includes(p.i));
+      this.startRise(missing);
+    }
+    this.lives = Math.max(this.lives, target);
+  }
+
   update(dtSec: number): void {
     const dt = Math.max(0, Math.min(0.1, dtSec));
     this.body.step(dt);
@@ -232,12 +254,9 @@ export class LivesRock {
       this.sockGlow[i] = Math.max(0, this.sockGlow[i] - dt * SOCKET_DECAY);
     });
 
-    const inFlight = this.pendingEjects.length > 0 || this.gems.some((g) => g.mode === 'eject');
-    const leaving = this.phase === 'gameover' && !inFlight;
-    const returning = this.phase === 'playing' || this.phase === 'paused';
+    const returning = this.phase === 'playing' || this.phase === 'paused' || this.phase === 'gameover';
     const leaveSec = this.motion === 0 ? REDUCED_FADE_SEC : LEAVE_SEC; // reduced motion: a short fade only
-    if (leaving) this.away = Math.min(1, this.away + dt / leaveSec);
-    else if (returning) this.away = Math.max(0, this.away - dt / leaveSec);
+    if (returning) this.away = Math.max(0, this.away - dt / leaveSec);
   }
 
   draw(ctx: CanvasRenderingContext2D, t: number, parX: number, parY: number, motion: number, shake: Pose): void {

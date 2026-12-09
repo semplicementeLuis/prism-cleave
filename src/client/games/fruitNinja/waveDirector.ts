@@ -1,5 +1,16 @@
 import { clamp } from '../../../shared/math.js';
-import { FRUIT_SPECS, PLAYABLE_FRUITS, type FruitKind, type GameMode, type PacingPhase } from './types.js';
+import {
+  FRUIT_SPECS,
+  PLAYABLE_FRUITS,
+  RELIC_POWER_SPECS,
+  type FruitKind,
+  type GameMode,
+  type GeodeKind,
+  type PacingPhase,
+  type RelicPowerKind,
+} from './types.js';
+
+export const GEODE_GRAVITY_FACTOR = 0.78;
 
 export type FormationKind =
   | 'fan_arc'
@@ -34,6 +45,7 @@ export interface LaunchPlanItem {
   apexY: number;
   tApex: number;
   launchAngleDeg: number;
+  isBonusFruit?: boolean;
 }
 
 export interface WavePlan {
@@ -50,7 +62,79 @@ export interface WaveDirectorContext {
   height: number;
   elapsedSec: number;
   mode: GameMode;
+  frenzyActive?: boolean;
   rng?: () => number;
+}
+
+export function pickRelicPower(
+  mode: GameMode,
+  lives: number,
+  maxLives: number,
+  rng: () => number = Math.random,
+): RelicPowerKind {
+  const candidates = (Object.keys(RELIC_POWER_SPECS) as RelicPowerKind[]).filter((k) => {
+    const spec = RELIC_POWER_SPECS[k];
+    if (!spec.modes.includes(mode)) return false;
+    if (k === 'reset_lives' && lives >= maxLives) return false;
+    return true;
+  });
+  const weighted = candidates.map((k) => {
+    let w = 1.0;
+    if (k === 'reset_lives') w = lives <= 1 ? 3.2 : 1.6;
+    else if (mode === 'zen') {
+      if (k === 'time_bonus' || k === 'wide_blade' || k === 'combo_extend') w = 1.15;
+      else if (k === 'slow_mo') w = 0.95;
+    }
+    return { k, w };
+  });
+  const total = weighted.reduce((s, it) => s + it.w, 0);
+  let r = rng() * total;
+  for (const it of weighted) {
+    r -= it.w;
+    if (r <= 0) return it.k;
+  }
+  return weighted[0]?.k ?? 'double_points';
+}
+
+export function createGeodeSpawnParams(
+  kind: GeodeKind,
+  width: number,
+  height: number,
+  rng: () => number = Math.random,
+): {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  vrX: number;
+  vrY: number;
+  vrZ: number;
+} {
+  const w = Math.max(320, width);
+  const h = Math.max(240, height);
+  const minDim = Math.min(w, h);
+  const baseFrac = kind === 'geode_swarm' ? 0.086 : kind === 'geode_frenzy' ? 0.084 : 0.08;
+  const radius = minDim * baseFrac;
+  const x0 = w * (0.28 + rng() * 0.44);
+  const y0 = h + radius + 24;
+  const apexX = w * (0.3 + rng() * 0.4);
+  const apexY = h * (0.22 + rng() * 0.12);
+  const gravity = h * 1.12 * GEODE_GRAVITY_FACTOR;
+  const climbDist = Math.max(h * 0.38, y0 - apexY);
+  const vy = -Math.sqrt(2 * gravity * climbDist);
+  const tApex = Math.abs(vy) / gravity;
+  const vx = clamp((apexX - x0) / Math.max(0.35, tApex), -w * 0.42, w * 0.42);
+  return {
+    x: x0,
+    y: y0,
+    vx,
+    vy,
+    radius,
+    vrX: (rng() - 0.5) * 2.4,
+    vrY: (rng() - 0.5) * 2.8,
+    vrZ: (rng() - 0.5) * 2.0,
+  };
 }
 
 export function evaluateRollercoaster(elapsedSec: number, mode: GameMode): RollercoasterSample {
@@ -101,6 +185,7 @@ interface BallisticSolution {
   apexY: number;
   tApex: number;
   launchAngleDeg: number;
+  isBonusFruit?: boolean;
 }
 
 export function solveBallisticLaunch(
@@ -154,15 +239,21 @@ export class WaveDirector {
     const height = Math.max(240, ctx.height);
     const minDim = Math.min(width, height);
     const { pacingPhase, intensity, baseline } = evaluateRollercoaster(ctx.elapsedSec, ctx.mode);
+    const frenzy = Boolean(ctx.frenzyActive);
 
-    const fruitCount = this.pickFruitCount(pacingPhase, intensity, ctx.mode, rng);
-    const formation = this.pickFormation(pacingPhase, ctx.mode, fruitCount, ctx.elapsedSec, rng);
+    const baseCount = this.pickFruitCount(pacingPhase, intensity, ctx.mode, rng);
+    const fruitCount = frenzy ? clamp(baseCount * 2, 6, 10) : baseCount;
+    const formation = frenzy
+      ? this.pickFrenzyFormation(rng)
+      : this.pickFormation(pacingPhase, ctx.mode, fruitCount, ctx.elapsedSec, rng);
     this.lastFormation = formation;
 
     const fruitBag = this.buildFruitBag(fruitCount, rng);
     const items = this.buildFormationItems(formation, fruitBag, width, height, minDim, intensity, rng);
 
-    const bombCount = this.pickBombCount(pacingPhase, intensity, ctx.mode, ctx.elapsedSec, fruitCount, formation, rng);
+    const bombCount = frenzy
+      ? 0
+      : this.pickBombCount(pacingPhase, intensity, ctx.mode, ctx.elapsedSec, fruitCount, formation, rng);
     if (bombCount > 0) {
       this.injectSafeBombs(items, bombCount, formation, width, height, minDim, rng);
       this.lastWaveHadBombs = true;
@@ -170,7 +261,8 @@ export class WaveDirector {
       this.lastWaveHadBombs = false;
     }
 
-    const nextWaveDelaySec = this.computeNextDelay(pacingPhase, baseline, items, rng);
+    const rawDelay = this.computeNextDelay(pacingPhase, baseline, items, rng);
+    const nextWaveDelaySec = frenzy ? Math.max(0.55, rawDelay * 0.62) : rawDelay;
 
     return {
       pacingPhase,
@@ -180,6 +272,24 @@ export class WaveDirector {
       nextWaveDelaySec,
       items,
     };
+  }
+
+  private pickFrenzyFormation(rng: () => number): FormationKind {
+    const pool: Array<{ kind: FormationKind; weight: number }> = [
+      { kind: 'frenzy_barrage', weight: 3.5 },
+      { kind: 'side_volley', weight: 2.5 },
+      { kind: 'fan_arc', weight: 2.0 },
+      { kind: 'cross_scissor', weight: 2.0 },
+    ];
+    const filtered = pool.filter((w) => w.kind !== this.lastFormation);
+    const list = filtered.length > 0 ? filtered : pool;
+    const totalW = list.reduce((s, it) => s + it.weight, 0);
+    let r = rng() * totalW;
+    for (const it of list) {
+      r -= it.weight;
+      if (r <= 0) return it.kind;
+    }
+    return list[0].kind;
   }
 
   private pickFruitCount(
@@ -269,9 +379,18 @@ export class WaveDirector {
 
   private buildFruitBag(count: number, rng: () => number): FruitKind[] {
     const bag: FruitKind[] = [];
+    const pickWeightedCycle = (): FruitKind[] => {
+      const pool = PLAYABLE_FRUITS.map((kind) => ({
+        kind,
+        // Efraimidis-Spirakis weighted shuffle: higher spawnWeight trends earlier in the cycle
+        key: Math.pow(Math.max(1e-6, rng()), 1 / Math.max(0.05, FRUIT_SPECS[kind].spawnWeight)),
+      }));
+      pool.sort((a, b) => b.key - a.key);
+      return pool.map((p) => p.kind);
+    };
     while (bag.length < count) {
-      const shuffled = [...PLAYABLE_FRUITS].sort(() => rng() - 0.5);
-      for (const k of shuffled) {
+      const cycle = pickWeightedCycle();
+      for (const k of cycle) {
         if (bag.length < count) bag.push(k);
       }
     }

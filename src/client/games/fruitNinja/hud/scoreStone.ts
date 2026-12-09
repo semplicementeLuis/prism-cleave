@@ -17,6 +17,7 @@ const ARRIVAL_KICK = 14;
 const FADE_SEC = 0.2; // ≤ 200 ms, also under reduced motion
 
 const inPlay = (phase: string): boolean => phase === 'playing' || phase === 'paused';
+const showScore = (phase: string): boolean => phase === 'playing' || phase === 'paused' || phase === 'gameover';
 
 /** Where the score stone sits (CSS px, sprite box). Pure: shared with the layout tests. */
 export function scoreStoneBox(viewW: number, ui: number): { x: number; y: number; w: number; h: number } {
@@ -95,7 +96,7 @@ export class ScoreStone {
     const dt = Math.max(0, Math.min(0.1, dtSec));
     this.body.step(dt);
     this.glow = Math.max(0, this.glow - dt / GLOW_SEC);
-    this.vis = inPlay(this.phase) ? Math.min(1, this.vis + dt / FADE_SEC) : Math.max(0, this.vis - dt / FADE_SEC);
+    this.vis = showScore(this.phase) ? Math.min(1, this.vis + dt / FADE_SEC) : Math.max(0, this.vis - dt / FADE_SEC);
     // light freezes with the world while paused
     if (this.phase !== 'playing' || !this.motes || !this.ledger) return;
     const to = this.target();

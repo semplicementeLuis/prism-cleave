@@ -3,6 +3,8 @@
  * Zero external MP3s, near-zero latency (~5ms).
  */
 
+import type { GeodeKind, RelicPowerKind } from '../games/fruitNinja/types.js';
+
 const PENTATONIC_HZ = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66];
 
 export class SoundEngine {
@@ -260,5 +262,194 @@ export class SoundEngine {
     bg.connect(ctx.destination);
     bell.start(t + 0.03);
     bell.stop(t + 0.45);
+  }
+
+  playGeodeSpawn(): void {
+    const ctx = this.ensureReady();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+
+    // Deep resonant mineral hum + crystalline shimmer
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(165, t);
+    sub.frequency.exponentialRampToValueAtTime(124, t + 0.44);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.001, t);
+    sg.gain.linearRampToValueAtTime(0.24, t + 0.04);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.46);
+    sub.connect(sg);
+    sg.connect(ctx.destination);
+    sub.start(t);
+    sub.stop(t + 0.48);
+
+    for (const [freq, delay, amp] of [
+      [330, 0.02, 0.14],
+      [990, 0.07, 0.09],
+    ] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t + delay);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t + delay);
+      g.gain.linearRampToValueAtTime(amp, t + delay + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + delay + 0.36);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t + delay);
+      osc.stop(t + delay + 0.38);
+    }
+  }
+
+  playGeodeFocusHit(hitCount: number): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.noiseBuf) return;
+    const t = ctx.currentTime;
+
+    // Crisp rocky chip burst
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.6;
+    bp.frequency.setValueAtTime(2200 + Math.min(hitCount, 24) * 90, t);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.2, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(ctx.destination);
+    src.start(t);
+    src.stop(t + 0.09);
+
+    // Ascending 2-octave pentatonic crystal chime
+    const ladder = [...PENTATONIC_HZ, ...PENTATONIC_HZ.map((f) => f * 2)];
+    const idx = Math.min(ladder.length - 1, Math.max(0, hitCount - 1));
+    const freq = ladder[idx] ?? 880;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.03, t + 0.14);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.001, t);
+    og.gain.linearRampToValueAtTime(0.16, t + 0.006);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    osc.connect(og);
+    og.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.16);
+  }
+
+  playGeodeShatter(kind: GeodeKind): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.noiseBuf) return;
+    const t = ctx.currentTime;
+
+    // Low-mid rock fracture crack
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 0.9;
+    bp.frequency.setValueAtTime(920, t);
+    bp.frequency.exponentialRampToValueAtTime(240, t + 0.28);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.32, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+    noise.connect(bp);
+    bp.connect(ng);
+    ng.connect(ctx.destination);
+    noise.start(t);
+    noise.stop(t + 0.34);
+
+    // Harmonic crystal chord
+    const chord =
+      kind === 'geode_relic'
+        ? [440.0, 554.37, 659.25, 880.0]
+        : [523.25, 659.25, 783.99, 1046.5];
+    chord.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = i % 2 === 0 ? 'sine' : 'triangle';
+      const start = t + i * 0.022;
+      osc.frequency.setValueAtTime(freq, start);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.13 / (1 + i * 0.15), start + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0008, start + 0.45);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.47);
+    });
+  }
+
+  playPowerUp(effect: RelicPowerKind): void {
+    const ctx = this.ensureReady();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+
+    if (effect === 'slow_mo') {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(640, t);
+      osc.frequency.exponentialRampToValueAtTime(210, t + 0.42);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.22, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.46);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.48);
+
+      const ping = ctx.createOscillator();
+      ping.type = 'triangle';
+      ping.frequency.setValueAtTime(1318.5, t + 0.04);
+      const pg = ctx.createGain();
+      pg.gain.setValueAtTime(0.12, t + 0.04);
+      pg.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+      ping.connect(pg);
+      pg.connect(ctx.destination);
+      ping.start(t + 0.04);
+      ping.stop(t + 0.38);
+      return;
+    }
+
+    if (effect === 'reset_lives' || effect === 'time_bonus') {
+      const arp = [523.25, 659.25, 783.99, 1046.5];
+      arp.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        const start = t + i * 0.055;
+        osc.frequency.setValueAtTime(freq, start);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, start);
+        g.gain.linearRampToValueAtTime(0.16, start + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.34);
+      });
+      return;
+    }
+
+    // Bright rising dual-oscillator prismatic swell
+    for (const [f0, f1, type] of [
+      [392.0, 783.99, 'triangle'],
+      [587.33, 1174.66, 'sine'],
+    ] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(f1, t + 0.28);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.13, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.4);
+    }
   }
 }

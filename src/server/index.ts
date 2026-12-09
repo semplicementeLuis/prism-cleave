@@ -3,6 +3,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { LeaderboardSubmitRequest } from '../shared/leaderboard.js';
 import type { SignalMessage } from '../shared/protocol.js';
@@ -21,6 +22,8 @@ const STATIC_DIR = path.join(PROJECT_ROOT, 'dist', 'client');
 const DATA_DIR = process.env.DATA_DIR ?? path.join(PROJECT_ROOT, 'data');
 const TUNNEL_URL_FILE = process.env.TUNNEL_URL_FILE ?? path.join(PROJECT_ROOT, '.tunnel-url');
 const classicLeaderboard = new LeaderboardStore(DATA_DIR, 'leaderboard-classic.json');
+
+const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.glb', '.gltf']);
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -232,12 +235,25 @@ function handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse):
   const ext = path.extname(filePath);
   const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
   const isAsset = normalized.startsWith('/assets/');
+  const acceptEncoding = String(req.headers['accept-encoding'] ?? '');
+  const useGzip = COMPRESSIBLE_EXTS.has(ext) && /\bgzip\b/i.test(acceptEncoding);
 
-  res.writeHead(200, {
+  const headers: Record<string, string> = {
     'Content-Type': contentType,
     'Cache-Control': isAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
-  });
-  fs.createReadStream(filePath).pipe(res);
+  };
+  if (useGzip) {
+    headers['Content-Encoding'] = 'gzip';
+    headers['Vary'] = 'Accept-Encoding';
+  }
+
+  res.writeHead(200, headers);
+  const stream = fs.createReadStream(filePath);
+  if (useGzip) {
+    stream.pipe(zlib.createGzip({ level: 6 })).pipe(res);
+  } else {
+    stream.pipe(res);
+  }
 }
 
 const server = http.createServer(handleHttpRequest);

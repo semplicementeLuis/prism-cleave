@@ -5,7 +5,12 @@ import {
   sanitizePlayerName,
   type LeaderboardEntry,
 } from '../../shared/leaderboard.js';
-import { FEEDBACK_CALIBRATED } from '../../shared/protocol.js';
+import {
+  FEEDBACK_CALIBRATED,
+  FLAG_HOLD_MODE,
+  FLAG_RECENTER,
+  FLAG_TOUCH_DOWN,
+} from '../../shared/protocol.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { FruitNinjaEngine } from '../games/fruitNinja/engine.js';
 import {
@@ -147,11 +152,13 @@ export function HostPage() {
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cursorCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const soundRef = useRef<SoundEngine | null>(null);
   const pipelineRef = useRef<ControllerPipeline | null>(null);
   const engineRef = useRef<FruitNinjaEngine | null>(null);
   const transportRef = useRef<HostTransport | null>(null);
   const showSettingsRef = useRef(false);
+  const settingsDrawerRef = useRef<HTMLElement | null>(null);
   const showLeaderboardRef = useRef(false);
   const showLandingRef = useRef(true);
   const mouseDownRef = useRef(false);
@@ -220,6 +227,18 @@ export function HostPage() {
   useEffect(() => {
     showLandingRef.current = showLanding;
   }, [showLanding]);
+
+  useEffect(() => {
+    if (!showSettings || showLanding) return;
+    const onOutsidePointerDown = (e: PointerEvent) => {
+      const drawer = settingsDrawerRef.current;
+      if (drawer && drawer.contains(e.target as Node)) return;
+      if (rendererRef.current?.pausePebble.hitTest(e.clientX, e.clientY)) return;
+      setShowSettings(false);
+    };
+    window.addEventListener('pointerdown', onOutsidePointerDown, true);
+    return () => window.removeEventListener('pointerdown', onOutsidePointerDown, true);
+  }, [showSettings, showLanding]);
 
   const refreshLeaderboard = useCallback(async () => {
     setLeaderboardLoading(true);
@@ -389,9 +408,29 @@ export function HostPage() {
         }
       },
       onSensorPacket: (pkt, receivedAtMs) => {
-        const didRecenter = pipeline.ingestSensorPacket(pkt, receivedAtMs);
-        if (didRecenter) {
-          engine.triggerRecenterFlash();
+        const canClickUi =
+          !showLandingRef.current &&
+          pipeline.state.calibrated &&
+          !pipeline.getTuning().mouseMode;
+        const holdMode = (pkt.flags & FLAG_HOLD_MODE) !== 0;
+        const recenterReq = (pkt.flags & FLAG_RECENTER) !== 0;
+        const holdPressStart =
+          holdMode &&
+          (pkt.flags & FLAG_TOUCH_DOWN) !== 0 &&
+          !pipeline.state.touchDown;
+
+        let clickedUi = false;
+        if (canClickUi && (holdPressStart || (!holdMode && recenterReq))) {
+          const px = pipeline.state.x * viewW;
+          const py = pipeline.state.y * viewH;
+          clickedUi = triggerPhoneCursorAction(px, py);
+        }
+
+        const didRecenter = pipeline.ingestSensorPacket(pkt, receivedAtMs, {
+          suppressRecenter: clickedUi,
+        });
+        if (clickedUi || didRecenter) {
+          if (didRecenter) engine.triggerRecenterFlash();
           transport.sendFeedback(FEEDBACK_CALIBRATED, 1);
         }
         const currentHalfFov = pipeline.getTuning().halfFovXDeg;
@@ -423,27 +462,91 @@ export function HostPage() {
 
     const bgCanvas = bgCanvasRef.current;
     const canvas = canvasRef.current;
+    const cursorCanvas = cursorCanvasRef.current;
     const bgCtx = bgCanvas?.getContext('2d', { alpha: false }) ?? null;
     const fgCtx = canvas?.getContext('2d') ?? null;
+    const cursorCtx = cursorCanvas?.getContext('2d') ?? null;
     let viewW = window.innerWidth;
     let viewH = window.innerHeight;
-    const handleResize = () => {
+    const triggerPhoneCursorAction = (px: number, py: number): boolean => {
+      const modalOpen = showLeaderboardRef.current || showSettingsRef.current;
+      if (!modalOpen) {
+        if (renderer.pausePebble.hitTest(px, py)) {
+          sound.unlock();
+          renderer.pausePebble.triggerPress();
+          if (renderer.pausePebble.mode === 'settings') {
+            openOrToggleSettings();
+          } else {
+            engine.togglePause();
+          }
+          return true;
+        }
+        if (renderer.audioPebble.hitTest(px, py)) {
+          sound.unlock();
+          renderer.audioPebble.triggerPress();
+          toggleMute();
+          return true;
+        }
+      }
+
+      const hit = document.elementFromPoint(px, py);
+      const btn = hit?.closest('button');
+      if (btn instanceof HTMLButtonElement && !btn.disabled) {
+        sound.unlock();
+        btn.click();
+        return true;
+      }
+      if (showSettingsRef.current) {
+        const rect = settingsDrawerRef.current?.getBoundingClientRect();
+        const insideDrawer =
+          rect && px >= rect.left && px <= rect.right && py >= rect.top && py <= rect.bottom;
+        if (!insideDrawer) {
+          setShowSettings(false);
+          return true;
+        }
+      }
+      return false;
+    };
+    type DwellTarget = 'gear' | 'audio' | HTMLButtonElement;
+    const DWELL_CLICK_MS = 500;
+    let dwellTarget: DwellTarget | null = null;
+    let dwellStartMs = 0;
+    let dwellTriggered = false;
+    const findDwellTarget = (px: number, py: number, modalOpen: boolean): DwellTarget | null => {
+      if (!modalOpen) {
+        if (renderer.pausePebble.hitTest(px, py)) return 'gear';
+        if (renderer.audioPebble.hitTest(px, py)) return 'audio';
+        if (engine.getHudSnapshot().phase === 'playing') return null;
+      }
+      const btn = document.elementFromPoint(px, py)?.closest('button');
+      if (btn instanceof HTMLButtonElement && !btn.disabled) return btn;
+      return null;
+    };
+    let maxDpr = 1.5;
+    const applyCanvasDpr = (w: number, h: number) => {
       if (!canvas || !bgCanvas) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      viewW = w;
-      viewH = h;
-      for (const [c, c2d] of [
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      const layers: Array<readonly [HTMLCanvasElement | null, CanvasRenderingContext2D | null]> = [
         [bgCanvas, bgCtx],
         [canvas, fgCtx],
-      ] as const) {
+        [cursorCanvas, cursorCtx],
+      ];
+      for (const [c, c2d] of layers) {
+        if (!c) continue;
         c.width = Math.floor(w * dpr);
         c.height = Math.floor(h * dpr);
         c.style.width = `${w}px`;
         c.style.height = `${h}px`;
         if (c2d) c2d.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
+    };
+    const handleResize = () => {
+      if (!canvas || !bgCanvas) return;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      viewW = w;
+      viewH = h;
+      applyCanvasDpr(w, h);
       renderer3d?.resize(w, h);
       pipeline.setAspect(w / h);
       engine.resize(w, h);
@@ -507,6 +610,27 @@ export function HostPage() {
     };
     window.addEventListener('keydown', handleKeyDown);
 
+    const onWindowPointerMove = (e: PointerEvent) => {
+      if (!pipeline.getTuning().mouseMode) return;
+      if (e.target === canvas) return;
+      pipeline.ingestMouse(
+        e.clientX / (viewW || 1),
+        e.clientY / (viewH || 1),
+        mouseDownRef.current,
+        performance.now(),
+        false,
+      );
+    };
+    const onWindowPointerUp = () => {
+      if (!pipeline.getTuning().mouseMode || !mouseDownRef.current) return;
+      mouseDownRef.current = false;
+      engine.resetBladeStroke();
+      const s = pipeline.state;
+      pipeline.ingestMouse(s.x, s.y, false, performance.now(), true);
+    };
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', onWindowPointerUp);
+
     const readoutTimer = window.setInterval(() => {
       if (!showSettingsRef.current || !advancedOpenRef.current) return;
       const s = pipeline.state;
@@ -525,17 +649,87 @@ export function HostPage() {
     let rafId = 0;
     let lastMs = performance.now();
     let overlayClear = false;
+    let avgFrameMs = 16.6;
+    let lastDprCheckMs = lastMs;
     const frame = (nowMs: number) => {
-      const dtSec = (nowMs - lastMs) * 0.001;
+      const frameMs = nowMs - lastMs;
+      const dtSec = frameMs * 0.001;
       lastMs = nowMs;
+      if (frameMs > 0 && frameMs < 100 && !showLandingRef.current) {
+        avgFrameMs = avgFrameMs * 0.92 + frameMs * 0.08;
+        if (nowMs - lastDprCheckMs > 1500 && (window.devicePixelRatio || 1) > 1) {
+          lastDprCheckMs = nowMs;
+          if (maxDpr > 1.0 && avgFrameMs > 22) {
+            maxDpr = 1.0;
+            applyCanvasDpr(viewW, viewH);
+            renderer3d?.setMaxDpr(1.0);
+          } else if (maxDpr < 1.5 && avgFrameMs < 13) {
+            maxDpr = 1.5;
+            applyCanvasDpr(viewW, viewH);
+            renderer3d?.setMaxDpr(1.5);
+          }
+        }
+      }
       pipeline.tick(nowMs);
       if (bgCtx && fgCtx && !showLandingRef.current) {
         const inputSuspended =
           showLeaderboardRef.current || showSettingsRef.current;
+        if (pipeline.state.connected && pipeline.state.calibrated && !pipeline.getTuning().mouseMode) {
+          const px = pipeline.state.x * viewW;
+          const py = pipeline.state.y * viewH;
+          renderer.pausePebble.hovered = !inputSuspended && renderer.pausePebble.hitTest(px, py);
+          renderer.audioPebble.hovered = !inputSuspended && renderer.audioPebble.hitTest(px, py);
+          if (plaqueRef.current) {
+            const rect = plaqueRef.current.getBoundingClientRect();
+            const overPlaque =
+              !inputSuspended &&
+              px >= rect.left &&
+              px <= rect.right &&
+              py >= rect.top &&
+              py <= rect.bottom;
+            plaqueRef.current.classList.toggle('is-gyro-hovered', overPlaque);
+          }
+
+          if (!pipeline.state.holdMode && !pipeline.state.isSlashing) {
+            const target = findDwellTarget(px, py, inputSuspended);
+            if (target) {
+              if (target !== dwellTarget) {
+                dwellTarget = target;
+                dwellStartMs = nowMs;
+                dwellTriggered = false;
+                renderer.dwellProgress = 0;
+              } else if (!dwellTriggered) {
+                const elapsed = nowMs - dwellStartMs;
+                renderer.dwellProgress = Math.min(1, elapsed / DWELL_CLICK_MS);
+                if (elapsed >= DWELL_CLICK_MS) {
+                  dwellTriggered = true;
+                  renderer.dwellProgress = 0;
+                  if (triggerPhoneCursorAction(px, py)) {
+                    transport.sendFeedback(FEEDBACK_CALIBRATED, 1);
+                  }
+                }
+              }
+            } else {
+              dwellTarget = null;
+              dwellTriggered = false;
+              renderer.dwellProgress = 0;
+            }
+          } else {
+            dwellTarget = null;
+            dwellTriggered = false;
+            renderer.dwellProgress = 0;
+          }
+        } else {
+          plaqueRef.current?.classList.remove('is-gyro-hovered');
+          dwellTarget = null;
+          dwellTriggered = false;
+          renderer.dwellProgress = 0;
+        }
         const scene = engine.update(dtSec, nowMs, pipeline.state, showSettingsRef.current, inputSuspended);
         renderer.renderBackground(bgCtx, scene);
         renderer3d?.render(scene);
         renderer.renderOverlay(fgCtx, scene);
+        if (cursorCtx) renderer.renderCursor(cursorCtx, scene);
         // the DOM plaque moves in the same frame as the cards it hugs
         if (plaqueRef.current) applyPlaque(plaqueRef.current, engine.getMenuPlaque());
         overlayClear = false;
@@ -544,6 +738,7 @@ export function HostPage() {
         renderer.renderLanding(bgCtx, viewW, viewH, nowMs);
         if (!overlayClear) {
           fgCtx.clearRect(0, 0, viewW, viewH);
+          cursorCtx?.clearRect(0, 0, viewW, viewH);
           overlayClear = true;
         }
       }
@@ -556,6 +751,8 @@ export function HostPage() {
       window.clearInterval(readoutTimer);
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', onWindowPointerUp);
       renderer3d?.dispose();
       rendererRef.current = null;
       transport.dispose();
@@ -795,6 +992,8 @@ export function HostPage() {
         onPointerUp={handleCanvasPointerUp}
         onPointerLeave={() => handleCanvasPointerUp()}
       />
+      {/* Layer 4: Top-most Blade Trail & Cursor Reticle (always above modals/HUD) */}
+      <canvas ref={cursorCanvasRef} className="game-canvas game-canvas-cursor" />
 
       {/* Dedicated Bottom-Right Carved Stone Leaderboard Plaque */}
       {!showLanding && hud?.phase === 'menu' && (
@@ -1194,7 +1393,7 @@ export function HostPage() {
 
       {/* Settings drawer: smooth still stone, Essentials + Avanzate */}
       {showSettings && !showLanding && (
-        <aside className="lab-drawer geo-drawer" role="dialog" aria-label="Impostazioni">
+        <aside ref={settingsDrawerRef} className="lab-drawer geo-drawer" role="dialog" aria-label="Impostazioni">
           <StoneSlab
             seed={91}
             jag={0.012}

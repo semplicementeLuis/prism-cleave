@@ -329,9 +329,10 @@ test('audio pebble: the gear pebble\'s twin (same size), top-left; hidden while 
   }
   assert.equal(audioPebbleSlot('playing'), 'hidden');
   assert.equal(audioPebbleSlot('paused'), 'score');
-  for (const p of ['menu', 'gameover', 'lab']) assert.equal(audioPebbleSlot(p), 'corner');
+  assert.equal(audioPebbleSlot('gameover'), 'score');
+  for (const p of ['menu', 'lab']) assert.equal(audioPebbleSlot(p), 'corner');
   assert.equal(mouseLabelVisible('menu', true), true);
-  assert.equal(mouseLabelVisible('gameover', true), true);
+  assert.equal(mouseLabelVisible('gameover', true), false);
   assert.equal(mouseLabelVisible('menu', false), false);
   assert.equal(mouseLabelVisible('playing', true), false);
   assert.equal(mouseLabelVisible('paused', true), false);

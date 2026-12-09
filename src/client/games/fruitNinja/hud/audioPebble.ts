@@ -29,10 +29,10 @@ const SCORE_GAP_PX = 18;
 
 export type AudioSlot = 'hidden' | 'corner' | 'score';
 
-/** Where the audio pebble lives in a phase: hidden in play, beside the score stone in pause. */
+/** Where the audio pebble lives in a phase: hidden in play, beside the score stone in pause and game over. */
 export function audioPebbleSlot(phase: string): AudioSlot {
   if (phase === 'playing') return 'hidden';
-  if (phase === 'paused') return 'score';
+  if (phase === 'paused' || phase === 'gameover') return 'score';
   return 'corner';
 }
 

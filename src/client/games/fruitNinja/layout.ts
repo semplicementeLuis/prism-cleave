@@ -145,12 +145,13 @@ export interface ClassicGameOverLayout {
  * screen: [RIGIOCA] [MENU]  [LEADERBOARD SLAB], keeping the leaderboard close
  * to the two cards instead of pinned to the far right edge of wide screens.
  */
-export function computeClassicGameOverLayout(width: number): ClassicGameOverLayout {
+export function computeClassicGameOverLayout(width: number, height?: number): ClassicGameOverLayout {
+  const g = growth(width, height ?? Math.round((width * 9) / 16));
   if (width < 900) {
     const safeMargins = Math.max(40, width * 0.08);
     const availableW = Math.max(280, width - safeMargins);
-    const gap = Math.min(32, Math.max(14, availableW * 0.03));
-    const cardW = clamp((availableW - gap) / 2, 165, 250);
+    const gap = Math.min(32 * g, Math.max(14, availableW * 0.03));
+    const cardW = clamp((availableW - gap) / 2, 170, 250 * g);
     const totalW = cardW * 2 + gap;
     const startX = (width - totalW) * 0.5 + cardW * 0.5;
     return {
@@ -164,21 +165,30 @@ export function computeClassicGameOverLayout(width: number): ClassicGameOverLayo
   }
 
   const dockWidth = Math.round(clamp(width * 0.255, 300, 368));
+  const minRightMargin = 22;
+  const maxDockLeft = width - dockWidth - minRightMargin;
   const groupGap = Math.round(clamp(width * 0.03, 28, 46));
-  const cardGap = Math.round(clamp(width * 0.022, 18, 30));
+  const cardGap = Math.round(32 * g);
   const safeMargin = Math.max(36, width * 0.05);
-  const availForCards = Math.max(340, width - safeMargin * 2 - dockWidth - groupGap);
-  const cardW = Math.round(clamp((availForCards - cardGap) / 2, 165, 240));
+  const availForCards = Math.max(340, maxDockLeft - groupGap - safeMargin);
+  const cardW = Math.round(clamp((availForCards - cardGap) / 2, 170, 250 * g));
   const cardsTotalW = cardW * 2 + cardGap;
-  const groupTotalW = cardsTotalW + groupGap + dockWidth;
-  const groupLeft = Math.round((width - groupTotalW) * 0.5);
+  const centeredLeft = Math.round((width - cardsTotalW) * 0.5);
+  const maxLeft = maxDockLeft - groupGap - cardsTotalW;
+  const cardsLeft = Math.max(safeMargin, Math.min(centeredLeft, maxLeft));
+  const cardsRight = cardsLeft + cardsTotalW;
+
+  // Position the leaderboard dock roughly halfway between the cards/lives bar and the settings pebble
+  const pebbleLeft = pebbleBox(width, height ?? Math.round((width * 9) / 16)).left;
+  const idealDockLeft = Math.round((cardsRight + pebbleLeft) * 0.5 - dockWidth * 0.5);
+  const dockLeft = Math.round(clamp(idealDockLeft, cardsRight + groupGap, maxDockLeft));
 
   return {
     docked: true,
     cardW,
-    startX: groupLeft + cardW * 0.5,
+    startX: cardsLeft + cardW * 0.5,
     stepX: cardW + cardGap,
-    dockLeft: groupLeft + cardsTotalW + groupGap,
+    dockLeft,
     dockWidth,
   };
 }
@@ -347,9 +357,9 @@ export function computePauseLayout(w: number, h: number): PauseLayout {
 
 /** Right-docked Classic leaderboard (null below 900 px: the modal is used). Same reserve as the engine. */
 export function gameOverDock(w: number, h: number): Box | null {
-  const L = computeClassicGameOverLayout(w);
+  const L = computeClassicGameOverLayout(w, h);
   if (!L.docked) return null;
-  const left = Math.min(w - L.dockWidth - 22, Math.max(L.dockLeft, Math.round(w * 0.66)));
+  const left = L.dockLeft;
   const right = left + L.dockWidth;
   const pebble = pebbleBox(w, h);
   const top = pebble.left < right ? Math.max(90, pebble.bottom + GAP) : 90;
@@ -372,9 +382,9 @@ export function computeGameOverLayout(w: number, h: number, classic: boolean): G
   const minDim = Math.min(w, h);
   const fit = fitRow({
     count: 2,
-    row: classic ? computeClassicGameOverLayout(w) : computeRowLayoutInRegion(2, 0, w, 250 * g, 165, 32 * g),
-    radius: (cw) => clamp(Math.min(minDim * 0.056, cw * 0.22), 30, 46 * (classic ? 1 : g)),
-    cyPref: h * 0.52,
+    row: classic ? computeClassicGameOverLayout(w, h) : computeRowLayoutInRegion(2, 0, w, 250 * g, 170, 32 * g),
+    radius: (cw) => clamp(Math.min(minDim * 0.054, cw * 0.22), 30, 44 * g),
+    cyPref: h * 0.5,
     top: Math.max(pebble.bottom, audio.bottom, mouseLabel.bottom, h * 0.08) + GAP,
     bottom: h * RIM_SAFE_FRAC,
   });

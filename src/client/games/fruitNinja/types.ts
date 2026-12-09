@@ -6,9 +6,25 @@ export type FruitKind =
   | 'banana'
   | 'orange'
   | 'pomegranate'
+  | 'strawberry'
+  | 'pineapple'
+  | 'grapes'
+  | 'kiwi'
+  | 'pear'
+  | 'dragonfruit'
+  | 'plum'
+  | 'lemon'
   | 'bomb';
 
 export type PacingPhase = 'breather' | 'build' | 'peak' | 'climax';
+
+export interface FruitMaterial3D {
+  outer: number;
+  core: number;
+  emissive: number;
+  accent?: number;
+  accentEmissive?: number;
+}
 
 export interface FruitSpec {
   kind: FruitKind;
@@ -18,6 +34,10 @@ export interface FruitSpec {
   crystalCore: string;
   sparkColor: string;
   points: number;
+  scaleBoost: number;
+  hitRadiusScale: number;
+  spawnWeight: number;
+  material3d: FruitMaterial3D;
 }
 
 export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
@@ -29,6 +49,10 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
     crystalCore: '#ff2e58',
     sparkColor: '#6ee7b7',
     points: 1,
+    scaleBoost: 1.08,
+    hitRadiusScale: 0.98,
+    spawnWeight: 1.0,
+    material3d: { outer: 0x00b850, core: 0xe60038, emissive: 0x007a32 },
   },
   banana: {
     kind: 'banana',
@@ -38,6 +62,10 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
     crystalCore: '#fef08a',
     sparkColor: '#fde047',
     points: 1,
+    scaleBoost: 1.18,
+    hitRadiusScale: 0.94,
+    spawnWeight: 1.0,
+    material3d: { outer: 0xffaa00, core: 0xffcc00, emissive: 0xc26d00 },
   },
   orange: {
     kind: 'orange',
@@ -47,6 +75,10 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
     crystalCore: '#fdba74',
     sparkColor: '#fed7aa',
     points: 1,
+    scaleBoost: 1.08,
+    hitRadiusScale: 0.98,
+    spawnWeight: 1.0,
+    material3d: { outer: 0xff4800, core: 0xff6b00, emissive: 0xc22b00, accent: 0x00b84c, accentEmissive: 0x006628 },
   },
   pomegranate: {
     kind: 'pomegranate',
@@ -56,6 +88,114 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
     crystalCore: '#ff4d8d',
     sparkColor: '#fda4af',
     points: 2,
+    scaleBoost: 1.08,
+    hitRadiusScale: 0.98,
+    spawnWeight: 0.65,
+    material3d: { outer: 0xd90036, core: 0xff004c, emissive: 0x8f0024 },
+  },
+  strawberry: {
+    kind: 'strawberry',
+    label: 'Fragola',
+    baseRadius: 0.053,
+    crystalPrimary: '#ff1e4d',
+    crystalCore: '#ff85a1',
+    sparkColor: '#fda4af',
+    points: 1,
+    scaleBoost: 1.08,
+    hitRadiusScale: 0.98,
+    spawnWeight: 1.0,
+    material3d: { outer: 0xff1244, core: 0xff6b95, emissive: 0xa80028, accent: 0x10d864, accentEmissive: 0x067032 },
+  },
+  pineapple: {
+    kind: 'pineapple',
+    label: 'Ananas',
+    baseRadius: 0.07,
+    crystalPrimary: '#eab308',
+    crystalCore: '#fef08a',
+    sparkColor: '#fde047',
+    points: 2,
+    scaleBoost: 1.12,
+    hitRadiusScale: 0.98,
+    spawnWeight: 0.65,
+    material3d: { outer: 0xf59e0b, core: 0xfde047, emissive: 0xb45309, accent: 0x10d498, accentEmissive: 0x047857 },
+  },
+  grapes: {
+    kind: 'grapes',
+    label: 'Uva',
+    baseRadius: 0.064,
+    crystalPrimary: '#9333ea',
+    crystalCore: '#d8b4fe',
+    sparkColor: '#c084fc',
+    points: 1,
+    scaleBoost: 1.12,
+    hitRadiusScale: 0.98,
+    spawnWeight: 1.0,
+    material3d: { outer: 0x8b2cf5, core: 0xc084fc, emissive: 0x581c87, accent: 0x16d468, accentEmissive: 0x0a7038 },
+  },
+  kiwi: {
+    kind: 'kiwi',
+    label: 'Kiwi',
+    baseRadius: 0.056,
+    crystalPrimary: '#84ff2b',
+    crystalCore: '#bef264',
+    sparkColor: '#a3e635',
+    points: 1,
+    scaleBoost: 1.08,
+    hitRadiusScale: 0.98,
+    spawnWeight: 1.0,
+    material3d: { outer: 0x7a8a24, core: 0x70ff14, emissive: 0x3b4d0c, accent: 0x5c3c18, accentEmissive: 0x2a1a08 },
+  },
+  pear: {
+    kind: 'pear',
+    label: 'Pera',
+    baseRadius: 0.061,
+    crystalPrimary: '#a3e635',
+    crystalCore: '#ecfccb',
+    sparkColor: '#bef264',
+    points: 1,
+    scaleBoost: 1.08,
+    hitRadiusScale: 0.98,
+    spawnWeight: 1.0,
+    material3d: { outer: 0x8ae61c, core: 0xd9ff9e, emissive: 0x4d8a08, accent: 0x14c85c, accentEmissive: 0x086e30 },
+  },
+  dragonfruit: {
+    kind: 'dragonfruit',
+    label: 'Pitaya',
+    baseRadius: 0.066,
+    crystalPrimary: '#ec4899',
+    crystalCore: '#f8fafc',
+    sparkColor: '#f472b6',
+    points: 2,
+    scaleBoost: 1.1,
+    hitRadiusScale: 0.98,
+    spawnWeight: 0.65,
+    material3d: { outer: 0xf41684, core: 0xf1f5ff, emissive: 0x9d0b54, accent: 0x70ff24, accentEmissive: 0x389e0a },
+  },
+  plum: {
+    kind: 'plum',
+    label: 'Prugna',
+    baseRadius: 0.057,
+    crystalPrimary: '#3b82f6',
+    crystalCore: '#93c5fd',
+    sparkColor: '#60a5fa',
+    points: 1,
+    scaleBoost: 1.08,
+    hitRadiusScale: 0.98,
+    spawnWeight: 1.0,
+    material3d: { outer: 0x2563eb, core: 0x7dd3fc, emissive: 0x1e3a8a, accent: 0x14d468, accentEmissive: 0x0a7038 },
+  },
+  lemon: {
+    kind: 'lemon',
+    label: 'Limone',
+    baseRadius: 0.055,
+    crystalPrimary: '#fde047',
+    crystalCore: '#fef9c3',
+    sparkColor: '#fef08a',
+    points: 1,
+    scaleBoost: 1.08,
+    hitRadiusScale: 0.98,
+    spawnWeight: 1.0,
+    material3d: { outer: 0xffeb14, core: 0xfff89e, emissive: 0xb89600 },
   },
   bomb: {
     kind: 'bomb',
@@ -65,6 +205,10 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
     crystalCore: '#ff2200',
     sparkColor: '#fb923c',
     points: 0,
+    scaleBoost: 1.08,
+    hitRadiusScale: 0.78,
+    spawnWeight: 0,
+    material3d: { outer: 0x14110f, core: 0x2a1206, emissive: 0xff8a3d },
   },
 };
 
@@ -73,7 +217,208 @@ export const PLAYABLE_FRUITS: FruitKind[] = [
   'banana',
   'orange',
   'pomegranate',
+  'strawberry',
+  'pineapple',
+  'grapes',
+  'kiwi',
+  'pear',
+  'dragonfruit',
+  'plum',
+  'lemon',
 ];
+
+export type GeodeKind = 'geode_frenzy' | 'geode_swarm' | 'geode_relic';
+
+export type FrenzyCoreVariant = 0 | 1 | 2;
+
+export type RelicPowerKind =
+  | 'slow_mo'
+  | 'frenzy'
+  | 'double_points'
+  | 'reset_lives'
+  | 'time_bonus'
+  | 'wide_blade'
+  | 'combo_extend';
+
+export interface GeodeColorTheme {
+  id: string;
+  label: string;
+  primary: string;
+  core: string;
+  hex3d: number;
+  core3d: number;
+}
+
+export const GEODE_FRENZY_THEMES: readonly GeodeColorTheme[] = [
+  { id: 'ruby', label: 'Rubino Cremisi', primary: '#ff2a6d', core: '#ff7aa8', hex3d: 0xff2a6d, core3d: 0xff6b9d },
+  { id: 'amethyst', label: 'Ametista Imperiale', primary: '#b967ff', core: '#e5b8ff', hex3d: 0xb967ff, core3d: 0xdca8ff },
+  { id: 'sapphire', label: 'Zaffiro Astrale', primary: '#38bdf8', core: '#bae6fd', hex3d: 0x38bdf8, core3d: 0x7dd3fc },
+  { id: 'topaz', label: 'Topazio Solare', primary: '#fbbf24', core: '#fef08a', hex3d: 0xfbbf24, core3d: 0xfde047 },
+];
+
+export interface RelicPowerSpec {
+  kind: RelicPowerKind;
+  label: string;
+  hudLabel: string;
+  color: string;
+  hex3d: number;
+  durationSec: number;
+  modes: readonly GameMode[];
+}
+
+export const RELIC_POWER_SPECS: Record<RelicPowerKind, RelicPowerSpec> = {
+  slow_mo: {
+    kind: 'slow_mo',
+    label: 'Crono-Stasi',
+    hudLabel: 'CRONO-STASI',
+    color: '#38bdf8',
+    hex3d: 0x38bdf8,
+    durationSec: 7,
+    modes: ['classic', 'zen'],
+  },
+  frenzy: {
+    kind: 'frenzy',
+    label: 'Frenesia',
+    hudLabel: 'FRENESIA',
+    color: '#fbbf24',
+    hex3d: 0xfbbf24,
+    durationSec: 8,
+    modes: ['classic', 'zen'],
+  },
+  double_points: {
+    kind: 'double_points',
+    label: 'Risonanza ×2',
+    hudLabel: 'PUNTI ×2',
+    color: '#e879f9',
+    hex3d: 0xe879f9,
+    durationSec: 9,
+    modes: ['classic', 'zen'],
+  },
+  reset_lives: {
+    kind: 'reset_lives',
+    label: 'Rinascita Prisma',
+    hudLabel: 'VITE RESET',
+    color: '#2fe0a0',
+    hex3d: 0x2fe0a0,
+    durationSec: 0,
+    modes: ['classic'],
+  },
+  time_bonus: {
+    kind: 'time_bonus',
+    label: 'Dilatazione +8s',
+    hudLabel: '+8s TEMPO',
+    color: '#2dd4bf',
+    hex3d: 0x2dd4bf,
+    durationSec: 0,
+    modes: ['zen'],
+  },
+  wide_blade: {
+    kind: 'wide_blade',
+    label: 'Lama Prismatica',
+    hudLabel: 'LAMA AMPIA',
+    color: '#7dd3fc',
+    hex3d: 0x7dd3fc,
+    durationSec: 8,
+    modes: ['classic', 'zen'],
+  },
+  combo_extend: {
+    kind: 'combo_extend',
+    label: 'Catena Cristallina',
+    hudLabel: 'CATENA COMBO',
+    color: '#fb7185',
+    hex3d: 0xfb7185,
+    durationSec: 9,
+    modes: ['classic', 'zen'],
+  },
+};
+
+export const GEODE_KINDS: readonly GeodeKind[] = ['geode_frenzy', 'geode_swarm', 'geode_relic'];
+
+export interface GeodeEntity {
+  id: number;
+  kind: GeodeKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  vrX: number;
+  vrY: number;
+  vrZ: number;
+  spawnedAtMs: number;
+  enteredScreen: boolean;
+  /** 0..1 luminous crack intensity (ramps during multi-slice focus) */
+  crackGlow: number;
+  /** True once outer basalt shell plates have blasted off (shows ONLY inner crystals) */
+  shellHidden: boolean;
+  /** 6-bit mask of plates 0..5 already chipped off during Focus Mode */
+  brokenPlatesMask: number;
+  /** Visual scale multiplier (e.g. 1.24 during Focus Mode) */
+  visualScale: number;
+  /** Color hex (#rrggbb) and 3D numeric color for veins & inner crystals */
+  color: string;
+  hex3d: number;
+  /** Inner crystal geometry variant for geode_frenzy (0=Spires, 1=Starburst, 2=Cathedral) */
+  coreVariant: FrenzyCoreVariant;
+  /** Assigned power for geode_relic */
+  relicPower?: RelicPowerKind;
+}
+
+export interface ShellPlateShard {
+  id: number;
+  geodeKind: GeodeKind;
+  plateIndex: number; // 0..5
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  vrX: number;
+  vrY: number;
+  vrZ: number;
+  scale: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface ActivePowerState {
+  kind: RelicPowerKind;
+  label: string;
+  hudLabel: string;
+  color: string;
+  hex3d: number;
+  remainingSec: number;
+  durationSec: number;
+}
+
+export interface GeodeFocusSnapshot {
+  geodeId: number;
+  kind: 'geode_frenzy' | 'geode_swarm';
+  x: number;
+  y: number;
+  radius: number;
+  color: string;
+  hits: number;
+  swarmCount: number;
+  hitPop: number;
+  remainingSec: number;
+  durationSec: number;
+}
+
+export interface BonusBanner {
+  headline: string;
+  detail: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
 
 export type MenuAction =
   | 'start_classic'
@@ -110,25 +455,16 @@ export const REDUCED_CARD_FADE_MS = 180;
 export interface MenuCardRect { x: number; y: number; w: number; h: number; appear: number }
 
 /**
- * Where a carved card is drawn this frame (unshaken screen px), including its staggered rise-in.
+ * Where a carved card is drawn this frame (unshaken screen px).
  * Shared by the 2D card painter and the 3D/overlay layers that must stay behind the cards.
- * Null for entities that are not cards or have not appeared yet.
+ * Null for entities that are not cards.
  */
-export function menuCardRect(entity: FruitEntity, nowMs: number, viewportW: number, motion = 1): MenuCardRect | null {
+export function menuCardRect(entity: FruitEntity, _nowMs: number, _viewportW: number, _motion = 1): MenuCardRect | null {
   if (!entity.menuAction || !entity.menuCardWidth) return null;
   const ax = entity.anchorX ?? entity.x;
   const ay = entity.anchorY ?? entity.y;
   const { cardW: w, cardH: h, fruitOffset } = menuCardMetrics(entity.menuCardWidth, entity.radius);
-  if (motion <= 0) {
-    // reduced motion: no stagger, no rise, a plain fade of REDUCED_CARD_FADE_MS
-    const a = Math.max(0, Math.min(1, (nowMs - entity.spawnedAtMs) / REDUCED_CARD_FADE_MS));
-    return a <= 0.001 ? null : { x: ax - w * 0.5, y: ay - fruitOffset, w, h, appear: a };
-  }
-  const delay = (ax / Math.max(1, viewportW)) * 160;
-  const k = Math.max(0, Math.min(1, (nowMs - entity.spawnedAtMs - delay) / 560));
-  const appear = 1 - Math.pow(1 - k, 3);
-  if (appear <= 0.001) return null;
-  return { x: ax - w * 0.5, y: ay - fruitOffset + (1 - appear) * 16, w, h, appear };
+  return { x: ax - w * 0.5, y: ay - fruitOffset, w, h, appear: 1 };
 }
 
 /**
@@ -165,6 +501,8 @@ export interface FruitEntity {
   vrZ: number;
   spawnedAtMs: number;
   enteredScreen: boolean;
+  /** Bonus fruits launched by geode_swarm never deduct lives on drop */
+  isBonusFruit?: boolean;
   /** Optional menu/floating crystal orb behavior */
   menuAction?: MenuAction;
   menuTitle?: string;
@@ -182,6 +520,9 @@ export interface CrystalShard {
   id: number;
   kind: FruitKind;
   variant: 0 | 1 | 2;
+  geodeKind?: GeodeKind;
+  isRockShard?: boolean;
+  tintHex?: number;
   x: number;
   y: number;
   z: number;
@@ -282,5 +623,6 @@ export const COMBO_SLICE_COLOR = '#e4d8ff';
 export type WorldEvent =
   | { type: 'slice'; x: number; y: number; color: string; points: number }
   | { type: 'lifeLost'; lives: number }
+  | { type: 'livesRestored'; lives: number }
   | { type: 'bomb'; x: number; y: number }
   | { type: 'cardSliced'; id: number; x: number; y: number; dirX: number; dirY: number };

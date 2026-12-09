@@ -53,17 +53,15 @@ test('rim teeth follow an arc from 1.035H at the edges to 0.98H in the middle', 
   assert.ok(teeth[0].base > 1.02);
 });
 
-test('menuCardRect: cards only, rising 16 px into place, shared by 2D and the pause occluders', async () => {
+test('menuCardRect: cards only, appearing immediately in place, shared by 2D and the pause occluders', async () => {
   const { menuCardRect, menuCardMetrics } = await import('../src/client/games/fruitNinja/types.js');
   const base = { id: 1, kind: 'watermelon', x: 640, y: 360, anchorX: 640, anchorY: 360, vx: 0, vy: 0, radius: 40, rotX: 0, rotY: 0, rotZ: 0, vrX: 0, vrY: 0, vrZ: 0, spawnedAtMs: 1000, enteredScreen: true } as const;
   assert.equal(menuCardRect({ ...base } as never, 5000, 1280), null);
   const card = { ...base, menuAction: 'resume', menuCardWidth: 220 } as never;
-  assert.equal(menuCardRect(card, 1000, 1280), null);
-  const done = menuCardRect(card, 9000, 1280)!;
   const { cardH, fruitOffset } = menuCardMetrics(220, 40);
-  assert.deepEqual(done, { x: 530, y: 360 - fruitOffset, w: 220, h: cardH, appear: 1 });
-  const mid = menuCardRect(card, 1000 + 80 + 200, 1280)!;
-  assert.ok(mid.appear > 0 && mid.appear < 1 && mid.y > done.y && mid.y <= done.y + 16);
+  const expected = { x: 530, y: 360 - fruitOffset, w: 220, h: cardH, appear: 1 };
+  assert.deepEqual(menuCardRect(card, 1000, 1280), expected);
+  assert.deepEqual(menuCardRect(card, 9000, 1280), expected);
 });
 
 test('menuCardFootprint covers the full hover zoom (about the cavity) plus the float margin', async () => {
@@ -82,12 +80,11 @@ test('menuCardFootprint covers the full hover zoom (about the cavity) plus the f
   assert.ok(CARD_DRAW_PAD >= c.ampY * 1.35 + 0.4 * c.parallaxPx * 0.6 + tilt * 136);
 });
 
-test('menuCardRect under reduced motion: no rise, a fade of at most 200 ms', async () => {
+test('menuCardRect under reduced motion: no rise, appears immediately', async () => {
   const { menuCardRect, menuCardMetrics } = await import('../src/client/games/fruitNinja/types.js');
   const card = { id: 1, kind: 'watermelon', x: 900, y: 360, anchorX: 900, anchorY: 360, vx: 0, vy: 0, radius: 40, rotX: 0, rotY: 0, rotZ: 0, vrX: 0, vrY: 0, vrZ: 0, spawnedAtMs: 1000, enteredScreen: true, menuAction: 'resume', menuCardWidth: 220 } as never;
   const { fruitOffset } = menuCardMetrics(220, 40);
-  const mid = menuCardRect(card, 1090, 1280, 0)!;
-  assert.ok(mid.appear > 0 && mid.appear < 1);
-  assert.equal(mid.y, 360 - fruitOffset);
-  assert.equal(menuCardRect(card, 1200, 1280, 0)!.appear, 1);
+  const now = menuCardRect(card, 1000, 1280, 0)!;
+  assert.equal(now.appear, 1);
+  assert.equal(now.y, 360 - fruitOffset);
 });

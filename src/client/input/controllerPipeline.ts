@@ -66,7 +66,14 @@ export class ControllerPipeline {
 
   private prevX = 0.5;
   private prevY = 0.5;
+  private targetX = 0.5;
+  private targetY = 0.5;
   private prevTimeSec = 0;
+  private prevSensorMs: number | null = null;
+  private sensorTimeSec = 0;
+  private avgPacketIntervalSec = 1 / 60;
+  private lastTickMs = 0;
+  private tickedSincePacket = false;
   private lastPhoneFovX = 0;
 
   public state: ControllerState = {
@@ -117,6 +124,10 @@ export class ControllerPipeline {
       this.state.calibrated = false;
       this.state.isSlashing = false;
       this.state.speed = 0;
+      this.prevSensorMs = null;
+      this.sensorTimeSec = 0;
+      this.avgPacketIntervalSec = 1 / 60;
+      this.tickedSincePacket = false;
       this.filter.reset();
     }
   }
@@ -127,6 +138,9 @@ export class ControllerPipeline {
     this.filter.reset();
     this.prevX = 0.5;
     this.prevY = 0.5;
+    this.targetX = 0.5;
+    this.targetY = 0.5;
+    this.tickedSincePacket = false;
     this.state.x = 0.5;
     this.state.y = 0.5;
     this.state.rawX = 0.5;
@@ -141,7 +155,11 @@ export class ControllerPipeline {
    * Process incoming binary iPhone sensor sample.
    * Returns true if a recenter event occurred on this packet.
    */
-  ingestSensorPacket(pkt: SensorPacket, nowMs: number): boolean {
+  ingestSensorPacket(
+    pkt: SensorPacket,
+    nowMs: number,
+    options?: { suppressRecenter?: boolean },
+  ): boolean {
     const q: Quat = { x: pkt.qx, y: pkt.qy, z: pkt.qz, w: pkt.qw };
     this.lastQuat = q;
     this.state.quaternion = q;
@@ -162,7 +180,7 @@ export class ControllerPipeline {
     this.state.holdMode = holdMode;
 
     let didRecenter = false;
-    if (!this.basis || recenterReq) {
+    if (!this.basis || (recenterReq && !options?.suppressRecenter)) {
       this.recenter();
       didRecenter = true;
     }
@@ -181,12 +199,32 @@ export class ControllerPipeline {
     const rawX = clamp(proj.x, -0.05, 1.05);
     const rawY = clamp(proj.y, -0.05, 1.05);
 
-    const nowSec = nowMs * 0.001;
-    const filtered = this.filter.filter(rawX, rawY, nowSec);
+    // Prefer phone-side sensor timestamp for 1€ filter & velocity so Wi-Fi arrival jitter
+    // does not distort derivative estimation; fall back to host arrival time on gaps/resets.
+    let sampleTimeSec = nowMs * 0.001;
+    if (pkt.timestampMs > 0) {
+      if (this.prevSensorMs === null) {
+        this.sensorTimeSec = sampleTimeSec;
+      } else {
+        const sensorDtMs = (pkt.timestampMs - this.prevSensorMs) >>> 0;
+        if (sensorDtMs >= 1 && sensorDtMs <= 500) {
+          const dtPacketSec = sensorDtMs * 0.001;
+          this.sensorTimeSec += dtPacketSec;
+          this.avgPacketIntervalSec =
+            this.avgPacketIntervalSec * 0.85 + clamp(dtPacketSec, 0.006, 0.035) * 0.15;
+          sampleTimeSec = this.sensorTimeSec;
+        } else {
+          this.sensorTimeSec = sampleTimeSec;
+        }
+      }
+      this.prevSensorMs = pkt.timestampMs;
+    }
+
+    const filtered = this.filter.filter(rawX, rawY, sampleTimeSec);
     const x = clamp(filtered.x, 0, 1);
     const y = clamp(filtered.y, 0, 1);
 
-    const dtSec = this.prevTimeSec > 0 ? clamp(nowSec - this.prevTimeSec, 0.004, 0.1) : 1 / 60;
+    const dtSec = this.prevTimeSec > 0 ? clamp(sampleTimeSec - this.prevTimeSec, 0.004, 0.1) : 1 / 60;
     const vx = (x - this.prevX) / dtSec;
     const vy = (y - this.prevY) / dtSec;
     // Aspect-compensated Euclidean screen speed (in horizontal screen-widths / sec)
@@ -194,14 +232,21 @@ export class ControllerPipeline {
 
     this.prevX = x;
     this.prevY = y;
-    this.prevTimeSec = nowSec;
+    this.targetX = x;
+    this.targetY = y;
+    this.prevTimeSec = sampleTimeSec;
 
     const angularSpeedDeg = Math.hypot(pkt.rotAlpha, pkt.rotBeta, pkt.rotGamma);
 
     this.state.rawX = clamp(rawX, 0, 1);
     this.state.rawY = clamp(rawY, 0, 1);
-    this.state.x = x;
-    this.state.y = y;
+    // Keep immediate update on first packet or synchronous callers without tick(),
+    // while active render loops let tick() interpolate smoothly without snapping.
+    if (!this.tickedSincePacket) {
+      this.state.x = x;
+      this.state.y = y;
+    }
+    this.tickedSincePacket = false;
     this.state.vx = vx;
     this.state.vy = vy;
     this.state.speed = speed;
@@ -227,16 +272,45 @@ export class ControllerPipeline {
   }
 
   /**
-   * Decays stale velocity and slash state when no fresh mouse/sensor input arrived recently.
+   * Bridges variable sensor rates (30-120 Hz) and Wi-Fi jitter to any display refresh rate
+   * (60-240 Hz) via softly damped prediction + frame-rate-independent exponential smoothing.
    */
   tick(nowMs: number): void {
+    const frameDtSec =
+      this.lastTickMs > 0 ? clamp((nowMs - this.lastTickMs) * 0.001, 0.001, 0.05) : 1 / 60;
+    this.lastTickMs = nowMs;
+
     if (this.state.lastPacketAtMs <= 0) return;
+    const elapsedMs = nowMs - this.state.lastPacketAtMs;
     const staleThresholdMs = this.state.source === 'mouse' ? 45 : 90;
-    if (nowMs - this.state.lastPacketAtMs > staleThresholdMs) {
+    if (elapsedMs > staleThresholdMs) {
       this.state.vx = 0;
       this.state.vy = 0;
       this.state.speed = 0;
       this.state.isSlashing = false;
+      return;
+    }
+
+    if (
+      this.state.source === 'iphone' &&
+      this.state.connected &&
+      this.state.calibrated &&
+      !this.tuning.mouseMode
+    ) {
+      this.tickedSincePacket = true;
+      const elapsedSec = Math.max(0, elapsedMs * 0.001);
+      const maxLeadSec = Math.min(0.022, this.avgPacketIntervalSec * 1.1);
+      const leadSec =
+        this.state.speed > 0.02
+          ? maxLeadSec * (1 - Math.exp(-elapsedSec / Math.max(0.008, this.avgPacketIntervalSec))) * 0.72
+          : 0;
+      const predX = clamp(this.targetX + this.state.vx * leadSec, 0, 1);
+      const predY = clamp(this.targetY + this.state.vy * leadSec, 0, 1);
+
+      const followRate = this.state.speed > 0.8 ? 65 : 38;
+      const alpha = 1 - Math.exp(-followRate * frameDtSec);
+      this.state.x = clamp(this.state.x + (predX - this.state.x) * alpha, 0, 1);
+      this.state.y = clamp(this.state.y + (predY - this.state.y) * alpha, 0, 1);
     }
   }
 
@@ -268,6 +342,8 @@ export class ControllerPipeline {
 
     this.prevX = x;
     this.prevY = y;
+    this.targetX = x;
+    this.targetY = y;
     this.prevTimeSec = nowSec;
 
     this.state.source = 'mouse';

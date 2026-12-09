@@ -14,17 +14,32 @@ import { AudioPebble } from './hud/audioPebble.js';
 import { PausePebble } from './hud/pausePebble.js';
 import { ScoreLedger } from './hud/scoreLedger.js';
 import { ScoreStone } from './hud/scoreStone.js';
-import { computeMenuLayout, FOOTER_FONT_PX, FOOTER_GLOW_PX, FOOTER_MAX_W, FOOTER_Y_FRAC, labHintMaxW, labInfoPx, type MenuLayout } from './layout.js';
+import {
+  computeMenuLayout,
+  FOOTER_FONT_PX,
+  FOOTER_GLOW_PX,
+  FOOTER_MAX_W,
+  FOOTER_Y_FRAC,
+  labHintMaxW,
+  labInfoPx,
+  type MenuLayout,
+} from './layout.js';
+import { livesRockBox } from './hud/livesRock.js';
 import {
   menuCardFootprint,
   menuCardRect,
+  type ActivePowerState,
+  type BonusBanner,
   type CrystalShard,
   type FloatingText,
   type FruitEntity,
   type GameHudSnapshot,
+  type GeodeEntity,
+  type GeodeFocusSnapshot,
   type JuiceParticle,
   type LabTarget,
   type ShatterRing,
+  type ShellPlateShard,
   type SlashFlash,
   type TrailPoint,
   type WorldEvent,
@@ -53,6 +68,20 @@ export interface RenderScene {
   events: WorldEvent[];
   /** In-play entities held frozen while paused (read-only). */
   frozenEntities: FruitEntity[];
+  /** Optional active closed/cracked 3D geodes (Phase 3+). */
+  geodes?: GeodeEntity[];
+  /** Optional exploding basalt shell plates from cracked geodes (Phase 3+). */
+  shellPlates?: ShellPlateShard[];
+  /** Optional target hex color for the bottom geode accent light (default 0x7b5cff). */
+  accentLightColor?: number;
+  /** Active Focus Mode state (geode_frenzy / geode_swarm). */
+  focus?: GeodeFocusSnapshot | null;
+  /** Active Relic Power-Up HUD state (geode_relic). */
+  activePower?: ActivePowerState | null;
+  /** High-visibility geode bonus announcement banner. */
+  banner?: BonusBanner | null;
+  /** True when Lama Prismatica wide-blade trail is active. */
+  wideBladeActive?: boolean;
 }
 
 /** Sensor Lab (spec §4.10): white gem = filtered pointer, ruby gem = raw sensor. */
@@ -102,6 +131,8 @@ export class FruitNinjaRenderer {
   readonly pausePebble = new PausePebble();
   /** Top-left audio pebble: HostPage pushes muted / mouseMode into it and hit-tests it. */
   readonly audioPebble = new AudioPebble();
+  /** 0..1 circular dwell-to-click progress shown around the cursor in automatic mode. */
+  dwellProgress = 0;
   private readonly livesRock = new LivesRock(this.motion);
   private readonly scoreStone = new ScoreStone(this.motion);
   private readonly motes = new LightMotes();
@@ -119,7 +150,9 @@ export class FruitNinjaRenderer {
   private prevCards = new Map<number, FruitEntity>();
   private curCards = new Map<number, FruitEntity>();
   private bgLastMs = -1;
+  private focusAlpha = 0;
   private footerCache: { key: string; canvas: HTMLCanvasElement; w: number; h: number } | null = null;
+  private pauseSkyCanvas: HTMLCanvasElement | null = null;
 
   /** Layer 1 (BEHIND Three.js 3D WebGL canvas): the geode sky + carved cards */
   renderBackground(ctx: CanvasRenderingContext2D, scene: RenderScene): void {
@@ -135,7 +168,44 @@ export class FruitNinjaRenderer {
     const parY = hasPtr ? (ctrl.y - 0.5) * 2 : 0;
     const calm = hud.phase !== 'playing'; // menu, pause, game over, lab (spec §4.1)
     this.sky.resize(width, height, deviceRatio(), nowMs);
-    this.sky.draw(ctx, t, parX, parY, this.motion, calm);
+    if (hud.phase === 'paused' && typeof document !== 'undefined') {
+      const scale = 0.25;
+      const bw = Math.max(80, Math.ceil(width * scale));
+      const bh = Math.max(60, Math.ceil(height * scale));
+      if (!this.pauseSkyCanvas) {
+        this.pauseSkyCanvas = document.createElement('canvas');
+      }
+      if (this.pauseSkyCanvas.width !== bw || this.pauseSkyCanvas.height !== bh) {
+        this.pauseSkyCanvas.width = bw;
+        this.pauseSkyCanvas.height = bh;
+      }
+      const pctx = this.pauseSkyCanvas.getContext('2d');
+      if (pctx) {
+        pctx.save();
+        pctx.setTransform(scale, 0, 0, scale, 0, 0);
+        pctx.clearRect(0, 0, width, height);
+        this.sky.draw(pctx, t, parX, parY, this.motion, calm);
+        pctx.restore();
+
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.filter = 'blur(3px)';
+        ctx.drawImage(this.pauseSkyCanvas, -12, -12, width + 24, height + 24);
+        ctx.filter = 'none';
+        ctx.restore();
+      } else {
+        this.sky.draw(ctx, t, parX, parY, this.motion, calm);
+      }
+    } else {
+      this.sky.draw(ctx, t, parX, parY, this.motion, calm);
+    }
+
+    const dt = this.bgLastMs < 0 ? 0 : Math.max(0, Math.min(0.1, (nowMs - this.bgLastMs) * 0.001));
+    this.bgLastMs = nowMs;
+    const focusTarget = hud.phase === 'playing' && scene.focus ? 1 : 0;
+    const fadeStep = dt > 0 ? Math.min(1, dt * 7) : 1;
+    this.focusAlpha += (focusTarget - this.focusAlpha) * fadeStep;
 
     // time stops: the world darkens behind the frozen fruit
     if (hud.phase === 'paused' || hud.phase === 'gameover') {
@@ -143,8 +213,28 @@ export class FruitNinjaRenderer {
       ctx.fillRect(-30, -30, width + 60, height + 60);
     }
 
-    const dt = this.bgLastMs < 0 ? 0 : Math.max(0, Math.min(0.1, (nowMs - this.bgLastMs) * 0.001));
-    this.bgLastMs = nowMs;
+    // Closed geode aura / clean uniform Focus Mode dim / Active Power perimeter aura
+    if (hud.phase === 'playing') {
+      if (this.focusAlpha > 0.005) {
+        ctx.fillStyle = `rgba(4, 3, 10, ${(0.5 * this.focusAlpha).toFixed(3)})`;
+        ctx.fillRect(-30, -30, width + 60, height + 60);
+      }
+      if (!scene.focus) {
+        for (const g of scene.geodes ?? []) {
+          const halo = ctx.createRadialGradient(g.x, g.y, g.radius * 0.25, g.x, g.y, g.radius * 2.0);
+          halo.addColorStop(0, rgba(g.color, 0.2));
+          halo.addColorStop(1, rgba(g.color, 0));
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(g.x, g.y, g.radius * 2.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (scene.activePower) {
+          this.drawPowerEdgeAura(ctx, width, height, scene.activePower.color, t);
+        }
+      }
+    }
+
     if (hud.phase === 'menu') {
       const L = this.menuLayout(width, height);
       // re-bakes only on size / dpr / web-font change, debounced while a resize drag goes on
@@ -297,12 +387,16 @@ export class FruitNinjaRenderer {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
-      // free text in space is made of light: soft halo stroke in the fruit's colour (no shadowBlur)
+      // free text in space is made of light: soft halo + tight dark obsidian contour for crisp legibility
       const hex = ft.color.startsWith('#') ? ft.color : KEY_LIGHT;
       ctx.font = `700 ${ft.size}px ${FONT_SERIF}`;
       ctx.globalAlpha = alpha * 0.3;
       ctx.strokeStyle = hex;
       ctx.lineWidth = ft.size * 0.22;
+      ctx.strokeText(ft.text, 0, 0);
+      ctx.globalAlpha = alpha * 0.72;
+      ctx.strokeStyle = '#06040e';
+      ctx.lineWidth = ft.size * 0.14;
       ctx.strokeText(ft.text, 0, 0);
       ctx.globalAlpha = alpha;
       ctx.fillStyle = shadeHex(hex, 0.45);
@@ -317,6 +411,10 @@ export class FruitNinjaRenderer {
         ctx.globalAlpha = alpha * 0.28;
         ctx.strokeStyle = hex;
         ctx.lineWidth = subSize * 0.26;
+        ctx.strokeText(ft.subtext, 0, sy);
+        ctx.globalAlpha = alpha * 0.72;
+        ctx.strokeStyle = '#06040e';
+        ctx.lineWidth = subSize * 0.18;
         ctx.strokeText(ft.subtext, 0, sy);
         ctx.globalAlpha = alpha;
         ctx.fillStyle = '#f4f0ff';
@@ -333,21 +431,32 @@ export class FruitNinjaRenderer {
       ctx.restore();
     }
 
+    if (scene.focus && scene.hud.phase === 'playing') {
+      this.drawFocusOverlay(ctx, scene.focus, width, height);
+    }
+
     ctx.restore();
 
     this.trailTint = stepTrailTint(this.trailTint, strokeLiveFrom(scene.trail, scene.controller.isSlashing), scene.events, nowMs);
-    this.drawBladeTrail(ctx, scene.trail, nowMs);
     this.drawCanvasHud(ctx, scene);
+  }
+
+  /** Renders the blade trail and cursor reticle on the top-most cursor canvas (above DOM modals). */
+  renderCursor(ctx: CanvasRenderingContext2D, scene: RenderScene): void {
+    const { width, height, nowMs } = scene;
+    ctx.clearRect(0, 0, width, height);
+    this.drawBladeTrail(ctx, scene.trail, nowMs, Boolean(scene.wideBladeActive));
     this.drawPointerReticle(ctx, scene.controller, width, height, scene.showLabOverlay || scene.hud.phase === 'lab');
   }
 
   /* ---------------- blade + reticle ---------------- */
 
-  private drawBladeTrail(ctx: CanvasRenderingContext2D, trail: TrailPoint[], nowMs: number): void {
+  private drawBladeTrail(ctx: CanvasRenderingContext2D, trail: TrailPoint[], nowMs: number, wideBlade = false): void {
     if (trail.length < 2) return;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    const widthMult = wideBlade ? 1.48 : 1.0;
     let runStart = -1;
     const renderRun = (startIdx: number, endIdx: number) => {
       const len = endIdx - startIdx + 1;
@@ -358,7 +467,7 @@ export class FruitNinjaRenderer {
         const life = Math.max(0, 1 - (nowMs - curr.timeMs) / 165);
         if (life <= 0) continue;
         const t = (i - startIdx) / (len - 1);
-        const width = (2.2 + Math.min(10, curr.speed * 1.5)) * life * (0.32 + 0.68 * t);
+        const width = (2.2 + Math.min(10, curr.speed * 1.5)) * life * (0.32 + 0.68 * t) * widthMult;
         const sx = i === startIdx + 1 ? prev.x : (prev.x + curr.x) * 0.5;
         const sy = i === startIdx + 1 ? prev.y : (prev.y + curr.y) * 0.5;
         const next = i < endIdx ? trail[i + 1] : null;
@@ -372,16 +481,16 @@ export class FruitNinjaRenderer {
         else ctx.lineTo(ex, ey);
         // cold starlight until this stroke cuts a fruit, then the rest takes the fruit's colour
         const tint = trailTintAt(this.trailTint, curr.timeMs);
-        const glow = tint ? rgba(tint, 0.9) : BLADE_GLOW;
+        const glow = tint ? rgba(tint, 0.9) : wideBlade ? 'rgba(125, 211, 252, 0.92)' : BLADE_GLOW;
         ctx.strokeStyle = glow;
-        ctx.globalAlpha = life * 0.16;
+        ctx.globalAlpha = life * (wideBlade ? 0.22 : 0.16);
         ctx.lineWidth = width * 3;
         ctx.stroke();
         ctx.globalAlpha = life * 0.36;
         ctx.lineWidth = width * 1.7;
         ctx.stroke();
         ctx.globalAlpha = life * 0.95;
-        ctx.strokeStyle = tint ? shadeHex(tint, 0.55) : BLADE_CORE;
+        ctx.strokeStyle = tint ? shadeHex(tint, 0.55) : wideBlade ? '#bae6fd' : BLADE_CORE;
         ctx.lineWidth = Math.max(1.2, width * 0.8);
         ctx.stroke();
         ctx.globalAlpha = life;
@@ -451,6 +560,29 @@ export class FruitNinjaRenderer {
       ctx.fillStyle = '#ffffff';
       drawDiamond(ctx, 0, 0, 2.6, 2.6);
       ctx.fill();
+
+      if (this.dwellProgress > 0) {
+        const p = Math.min(1, Math.max(0, this.dwellProgress));
+        const r = 20;
+        const start = -Math.PI / 2;
+        const end = start + Math.PI * 2 * p;
+
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(224, 216, 255, 0.22)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, r, start, end);
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(110, 231, 255, 0.28)';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(110, 231, 255, 0.95)';
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -600,10 +732,20 @@ export class FruitNinjaRenderer {
     const parY = hasPtr ? (ctrl.y - 0.5) * 2 : 0;
     const shake: Pose = { x: scene.shakeX * 0.5, y: scene.shakeY * 0.5, rotDeg: 0 };
     const m = this.motion;
+    const focusDim = 1 - 0.65 * this.focusAlpha;
+    ctx.save();
+    ctx.globalAlpha *= focusDim;
     this.livesRock.draw(ctx, t, parX, parY, m, shake);
     this.scoreStone.draw(ctx, t, parX, parY, m, shake);
     this.pausePebble.draw(ctx, t, parX, parY, m, shake);
     this.audioPebble.draw(ctx, t, parX, parY, m, shake);
+    if (scene.activePower && (hud.phase === 'playing' || hud.phase === 'paused') && !scene.focus) {
+      this.drawActivePowerChip(ctx, scene, scene.activePower, t, shake);
+    }
+    ctx.restore();
+    if (scene.banner && hud.phase === 'playing' && !scene.focus) {
+      this.drawBonusBanner(ctx, scene, scene.banner);
+    }
     if (hud.phase === 'playing' || hud.phase === 'paused') {
       ctx.save();
       if (hud.phase === 'paused') {
@@ -659,5 +801,260 @@ export class FruitNinjaRenderer {
     }
 
     this.drawGeodeHud(ctx, scene);
+  }
+
+  private drawPowerEdgeAura(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    color: string,
+    tSec: number,
+  ): void {
+    const pulse = 0.11 + 0.04 * Math.sin(tSec * 3.6);
+    const edgeH = Math.round(height * 0.16);
+    const edgeW = Math.round(width * 0.12);
+
+    const topG = ctx.createLinearGradient(0, 0, 0, edgeH);
+    topG.addColorStop(0, rgba(color, pulse));
+    topG.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = topG;
+    ctx.fillRect(0, 0, width, edgeH);
+
+    const botG = ctx.createLinearGradient(0, height, 0, height - edgeH);
+    botG.addColorStop(0, rgba(color, pulse * 1.15));
+    botG.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = botG;
+    ctx.fillRect(0, height - edgeH, width, edgeH);
+
+    const leftG = ctx.createLinearGradient(0, 0, edgeW, 0);
+    leftG.addColorStop(0, rgba(color, pulse * 0.75));
+    leftG.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = leftG;
+    ctx.fillRect(0, 0, edgeW, height);
+
+    const rightG = ctx.createLinearGradient(width, 0, width - edgeW, 0);
+    rightG.addColorStop(0, rgba(color, pulse * 0.75));
+    rightG.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = rightG;
+    ctx.fillRect(width - edgeW, 0, edgeW, height);
+  }
+
+  private drawFocusOverlay(
+    ctx: CanvasRenderingContext2D,
+    focus: NonNullable<RenderScene['focus']>,
+    width: number,
+    height: number,
+  ): void {
+    const s = this.uiScale(width, height);
+    const alpha = Math.max(0.15, this.focusAlpha);
+    const ringR = Math.max(focus.radius * 1.65, 84 * s);
+    const frac = Math.max(0, Math.min(1, focus.remainingSec / Math.max(0.01, focus.durationSec)));
+    const start = -Math.PI / 2;
+    const end = start + Math.PI * 2 * frac;
+
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Hairline timer track + clean draining arc
+    ctx.beginPath();
+    ctx.arc(focus.x, focus.y, ringR, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.lineWidth = 1.5 * s;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(focus.x, focus.y, ringR, start, end);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = focus.color;
+    ctx.lineWidth = 3 * s;
+    ctx.stroke();
+
+    // Minimalist hit counter above ring
+    const counterY = Math.max(82 * s, focus.y - ringR - 28 * s);
+    const popScale = 1 + focus.hitPop * 0.16;
+    ctx.save();
+    ctx.translate(focus.x, counterY);
+    ctx.scale(popScale, popScale);
+    ctx.font = `700 ${Math.round(38 * s)}px ${FONT_SERIF}`;
+    ctx.strokeStyle = focus.color;
+    ctx.lineWidth = 5 * s;
+    ctx.globalAlpha *= 0.28;
+    ctx.strokeText(`×${focus.hits}`, 0, 0);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(`×${focus.hits}`, 0, 0);
+    ctx.restore();
+
+    if (focus.kind === 'geode_swarm') {
+      const badgeY = Math.min(height - 40 * s, focus.y + ringR + 24 * s);
+      ctx.font = `700 ${Math.round(13 * s)}px ${FONT_UI}`;
+      ctx.fillStyle = shadeHex(focus.color, 0.45);
+      drawTrackedText(ctx, `+${focus.swarmCount} FRUTTI`, focus.x, badgeY, 1.4 * s);
+    }
+
+    ctx.restore();
+  }
+
+  private drawActivePowerChip(
+    ctx: CanvasRenderingContext2D,
+    scene: RenderScene,
+    power: NonNullable<RenderScene['activePower']>,
+    tSec: number,
+    shake: Pose,
+  ): void {
+    const s = this.uiScale(scene.width, scene.height);
+    const box = livesRockBox(scene.width, s);
+    const chipW = Math.max(185 * s, Math.min(250 * s, box.w * 0.72));
+    const chipH = 38 * s;
+    const cx = scene.width * 0.5 + shake.x;
+    const cy = box.y + box.h + 10 * s + chipH * 0.5 + shake.y;
+
+    const frac = Math.max(0, Math.min(1, power.remainingSec / Math.max(0.1, power.durationSec)));
+    const pulse = power.remainingSec <= 2 ? 0.65 + 0.35 * Math.sin(tSec * 12) : 1;
+
+    ctx.save();
+    ctx.globalAlpha *= pulse;
+    const x0 = cx - chipW * 0.5;
+    const y0 = cy - chipH * 0.5;
+    const r = chipH * 0.5;
+
+    ctx.beginPath();
+    ctx.roundRect(x0, y0, chipW, chipH, r);
+    ctx.fillStyle = 'rgba(20, 17, 28, 0.86)';
+    ctx.fill();
+    ctx.strokeStyle = rgba(power.color, 0.65);
+    ctx.lineWidth = 1.5 * s;
+    ctx.stroke();
+
+    drawCutGem(ctx, x0 + 20 * s, cy, 9 * s, power.color, { sides: 6, sparkle: 0.7 });
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 ${Math.round(13 * s)}px ${FONT_UI}`;
+    ctx.fillStyle = '#f4f0ff';
+    ctx.fillText(power.hudLabel, x0 + 36 * s, cy - 4 * s);
+
+    const barX = x0 + 36 * s;
+    const barY = cy + 8 * s;
+    const barW = chipW - 52 * s;
+    const barH = 4 * s;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, barH, barH * 0.5);
+    ctx.fill();
+
+    ctx.fillStyle = power.color;
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, Math.max(barH, barW * frac), barH, barH * 0.5);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawBonusBanner(
+    ctx: CanvasRenderingContext2D,
+    scene: RenderScene,
+    banner: NonNullable<RenderScene['banner']>,
+  ): void {
+    const { width, height } = scene;
+    const s = this.uiScale(width, height);
+    const box = livesRockBox(width, s);
+    const cx = width * 0.5;
+    const baseCy = Math.max(height * 0.25, box.y + box.h + (scene.activePower ? 108 : 64) * s);
+
+    const elapsed = Math.max(0, banner.maxLife - banner.life);
+    const remain = Math.max(0, banner.life);
+    let alpha = 1;
+    let offsetY = 0;
+    let popScale = 1;
+
+    if (elapsed < 0.16) {
+      const p = elapsed / 0.16;
+      alpha = p;
+      if (this.motion > 0) {
+        const easeOut = 1 - (1 - p) * (1 - p);
+        offsetY = (1 - easeOut) * 10 * s;
+        popScale = p < 0.65 ? 0.86 + (p / 0.65) * 0.18 : 1.04 - ((p - 0.65) / 0.35) * 0.04;
+      }
+    } else if (remain < 0.35) {
+      const p = remain / 0.35;
+      alpha = p;
+      if (this.motion > 0) {
+        offsetY = -(1 - p) * 8 * s;
+      }
+    }
+
+    if (alpha <= 0.01) return;
+
+    const bandW = Math.max(340 * s, Math.min(640 * s, width * 0.54));
+    const bandH = 92 * s;
+    const cy = baseCy + offsetY;
+    const hex = banner.color.startsWith('#') ? banner.color : KEY_LIGHT;
+
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+
+    // Tapered dark obsidian contrast scrim
+    const scrim = ctx.createLinearGradient(cx - bandW * 0.5, 0, cx + bandW * 0.5, 0);
+    scrim.addColorStop(0, 'rgba(6, 4, 14, 0)');
+    scrim.addColorStop(0.22, 'rgba(6, 4, 14, 0.84)');
+    scrim.addColorStop(0.78, 'rgba(6, 4, 14, 0.84)');
+    scrim.addColorStop(1, 'rgba(6, 4, 14, 0)');
+    ctx.fillStyle = scrim;
+    ctx.fillRect(cx - bandW * 0.5, cy - bandH * 0.5, bandW, bandH);
+
+    // Top & bottom tapered luminous hairlines
+    const lineG = ctx.createLinearGradient(cx - bandW * 0.44, 0, cx + bandW * 0.44, 0);
+    lineG.addColorStop(0, rgba(hex, 0));
+    lineG.addColorStop(0.3, rgba(hex, 0.72));
+    lineG.addColorStop(0.5, '#ffffff');
+    lineG.addColorStop(0.7, rgba(hex, 0.72));
+    lineG.addColorStop(1, rgba(hex, 0));
+    ctx.fillStyle = lineG;
+    ctx.fillRect(cx - bandW * 0.44, cy - bandH * 0.5, bandW * 0.88, 1.5 * s);
+    ctx.fillRect(cx - bandW * 0.44, cy + bandH * 0.5 - 1.5 * s, bandW * 0.88, 1.5 * s);
+
+    ctx.translate(cx, cy);
+    ctx.scale(popScale, popScale);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+
+    // Hero Headline (numbers-first)
+    const headSize = Math.round(50 * s);
+    const headY = -11 * s;
+    ctx.font = `700 ${headSize}px ${FONT_SERIF}`;
+    ctx.globalAlpha = alpha * 0.32;
+    ctx.strokeStyle = hex;
+    ctx.lineWidth = 10 * s;
+    ctx.strokeText(banner.headline, 0, headY);
+    ctx.globalAlpha = alpha * 0.92;
+    ctx.strokeStyle = '#06040e';
+    ctx.lineWidth = 4.5 * s;
+    ctx.strokeText(banner.headline, 0, headY);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(banner.headline, 0, headY);
+
+    // Detail sub-line with flanking cut-gem accents
+    const detSize = Math.round(15 * s);
+    const detY = 24 * s;
+    const tracking = 2.0 * s;
+    ctx.font = `700 ${detSize}px ${FONT_UI}`;
+    const detW = measureTracked(ctx, banner.detail, tracking);
+
+    ctx.globalAlpha = alpha * 0.85;
+    ctx.fillStyle = '#06040e';
+    drawTrackedText(ctx, banner.detail, 0, detY + 1.5 * s, tracking);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = shadeHex(hex, 0.42);
+    drawTrackedText(ctx, banner.detail, 0, detY, tracking);
+
+    const gemOffset = detW * 0.5 + 16 * s;
+    drawCutGem(ctx, -gemOffset, detY, 5.5 * s, hex, { sides: 4, sparkle: 0.7 });
+    drawCutGem(ctx, gemOffset, detY, 5.5 * s, hex, { sides: 4, sparkle: 0.7 });
+
+    ctx.restore();
   }
 }
