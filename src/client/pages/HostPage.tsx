@@ -1140,6 +1140,20 @@ export function HostPage() {
               <h2 className="leaderboard-title dock-title">CLASSIFICA</h2>
             </div>
 
+            {(hud.stageIndex ?? 0) > 0 && (
+              <div className="dock-stage-line" data-rock-fit>
+                <span className="dock-stage-reached">
+                  Tappa {hud.stageIndex} · {hud.stageName}
+                </span>
+                <span className={hud.newStageRecord ? 'dock-stage-record is-new' : 'dock-stage-record'}>
+                  {hud.newStageRecord ? 'Nuovo record' : `Record tappa ${hud.bestStageClassic ?? hud.stageIndex}`}
+                </span>
+                {hud.deathCause && (
+                  <span className="dock-stage-cause">{hud.deathCause === 'bomb' ? 'Bomba' : '3 frutti persi'}</span>
+                )}
+              </div>
+            )}
+
             {hud.score > 0 && (
               <div className="dock-save-box" data-rock-fit>
                 {savedRecord ? (

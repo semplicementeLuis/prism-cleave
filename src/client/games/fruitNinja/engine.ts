@@ -55,6 +55,8 @@ import {
   WaveDirector,
   type LaunchPlanItem,
 } from './waveDirector.js';
+import { stageAt } from './difficultyLadder.js';
+import { GeodeDirector } from './geodeDirector.js';
 
 export interface EngineCallbacks {
   onFeedback: (kind: number, intensity?: number) => void;
@@ -64,6 +66,10 @@ export interface EngineCallbacks {
 
 const STORAGE_BEST_CLASSIC = 'prism_cleave_best_classic';
 const STORAGE_BEST_ZEN = 'prism_cleave_best_zen';
+const STORAGE_BEST_STAGE_CLASSIC = 'prism_cleave_best_stage_classic';
+const STORAGE_CLASSIC_RUN_LOG = 'prism_cleave_classic_run_log';
+const RUN_LOG_MAX = 50;
+const STAGE_BANNER_COLOR = '#e4d8ff';
 const LEGACY_BEST_CLASSIC = 'gyro_dojo_best_classic';
 const LEGACY_BEST_ZEN = 'gyro_dojo_best_zen';
 const MAX_ACTIVE_SHARDS = 84;
@@ -128,6 +134,18 @@ export class FruitNinjaEngine {
   private activePower: ActivePowerState | null = null;
   private banner: BonusBanner | null = null;
   private nextGeodeAtSec = 18;
+  private geodeDirector = new GeodeDirector();
+  /** Classic ladder bookkeeping */
+  private stageIndex = 0;
+  private stageName = '';
+  private bestStageClassic = 0;
+  private classicSoftCap = 5;
+  private deathCause: 'bomb' | 'misses' | null = null;
+  private newStageRecord = false;
+  private missesByStage: number[] = [];
+  private livesAtPeakStart: number | null = null;
+  private peakClearedClean = false;
+  private lastCombo4AtSec = -Infinity;
   private lastGeodeKind: GeodeKind | null = null;
   private events: WorldEvent[] = [];
   private pendingLaunches: PendingLaunch[] = [];
@@ -169,6 +187,7 @@ export class FruitNinjaEngine {
     this.callbacks = callbacks;
     this.bestClassic =
       Number(localStorage.getItem(STORAGE_BEST_CLASSIC) ?? localStorage.getItem(LEGACY_BEST_CLASSIC) ?? 0) || 0;
+    this.bestStageClassic = Number(localStorage.getItem(STORAGE_BEST_STAGE_CLASSIC) ?? 0) || 0;
     this.bestZen =
       Number(localStorage.getItem(STORAGE_BEST_ZEN) ?? localStorage.getItem(LEGACY_BEST_ZEN) ?? 0) || 0;
     this.setupMenu();
@@ -257,6 +276,11 @@ export class FruitNinjaEngine {
       fruitsSliced: this.fruitsSliced,
       labHits: this.labHits,
       pacingPhase: this.pacingPhase,
+      stageIndex: this.mode === 'classic' ? this.stageIndex : 0,
+      stageName: this.mode === 'classic' ? this.stageName : '',
+      bestStageClassic: this.bestStageClassic,
+      deathCause: this.deathCause,
+      newStageRecord: this.newStageRecord,
     };
   }
 
@@ -389,6 +413,16 @@ export class FruitNinjaEngine {
     this.banner = null;
     this.lastGeodeKind = null;
     this.nextGeodeAtSec = mode === 'zen' ? 13 + Math.random() * 4 : 18 + Math.random() * 5;
+    this.geodeDirector.reset();
+    this.stageIndex = 0;
+    this.stageName = '';
+    this.classicSoftCap = 5;
+    this.deathCause = null;
+    this.newStageRecord = false;
+    this.missesByStage = [];
+    this.livesAtPeakStart = null;
+    this.peakClearedClean = false;
+    this.lastCombo4AtSec = -Infinity;
     this.pendingLaunches = [];
     this.shards = [];
     this.shatterRings = [];
@@ -627,6 +661,7 @@ export class FruitNinjaEngine {
     this.activePower = null;
     this.banner = null;
     this.pendingLaunches = [];
+    if (this.mode === 'classic') this.recordClassicRun();
     if (this.mode === 'classic' && this.score > this.bestClassic) {
       this.bestClassic = this.score;
       localStorage.setItem(STORAGE_BEST_CLASSIC, String(this.bestClassic));
@@ -636,6 +671,49 @@ export class FruitNinjaEngine {
     }
     this.spawnGameOverOrbs();
     this.emitHud();
+  }
+
+  private recordClassicRun(): void {
+    const stageReached = Math.max(1, this.stageIndex);
+    this.newStageRecord = stageReached > this.bestStageClassic;
+    if (this.newStageRecord) {
+      this.bestStageClassic = stageReached;
+      localStorage.setItem(STORAGE_BEST_STAGE_CLASSIC, String(stageReached));
+    }
+    let log: unknown[] = [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_CLASSIC_RUN_LOG) ?? '[]');
+      if (Array.isArray(parsed)) log = parsed;
+    } catch {
+      log = [];
+    }
+    log.push({
+      at: new Date().toISOString(),
+      score: this.score,
+      durationSec: Math.round(this.elapsedPlaySec * 10) / 10,
+      stageReached,
+      cause: this.deathCause ?? 'misses',
+      missesByStage: Array.from({ length: stageReached }, (_, i) => this.missesByStage[i] ?? 0),
+    });
+    localStorage.setItem(STORAGE_CLASSIC_RUN_LOG, JSON.stringify(log.slice(-RUN_LOG_MAX)));
+  }
+
+  private onClassicPlan(plan: { stageIndex: number; stageName: string; maxOnScreen: number; pacingPhase: PacingPhase }): void {
+    this.classicSoftCap = plan.maxOnScreen;
+    if (plan.stageIndex !== this.stageIndex) {
+      this.stageIndex = plan.stageIndex;
+      this.stageName = plan.stageName;
+      if (!this.banner && !this.focusState) {
+        this.showBonusBanner(`TAPPA ${plan.stageIndex}`, plan.stageName.toUpperCase(), STAGE_BANNER_COLOR, 1.2);
+      }
+      this.emitHud();
+    }
+    if (plan.pacingPhase !== this.pacingPhase) {
+      if (plan.pacingPhase === 'peak') this.livesAtPeakStart = this.lives;
+      if (this.pacingPhase === 'peak' && plan.pacingPhase === 'breather' && this.livesAtPeakStart !== null) {
+        this.peakClearedClean = this.lives >= this.livesAtPeakStart;
+      }
+    }
   }
 
   private materializeLaunchItem(item: LaunchPlanItem, nowMs: number): void {
@@ -656,11 +734,12 @@ export class FruitNinjaEngine {
       spawnedAtMs: nowMs,
       enteredScreen: false,
       isBonusFruit: item.isBonusFruit,
+      gravityScale: item.gravityScale,
     });
   }
 
   private scheduleNextWave(): void {
-    const softCap = this.mode === 'classic' ? 11 : 14;
+    const softCap = this.mode === 'classic' ? this.classicSoftCap : 14;
     if (this.entities.length >= softCap) {
       this.waveTimerSec = 0.18;
       return;
@@ -678,6 +757,8 @@ export class FruitNinjaEngine {
       this.waveTimerSec = 0.22;
       return;
     }
+
+    if (this.mode === 'classic') this.onClassicPlan(plan);
 
     if (this.pacingPhase !== plan.pacingPhase) {
       this.pacingPhase = plan.pacingPhase;
@@ -1144,6 +1225,7 @@ export class FruitNinjaEngine {
         tApex: sol.tApex,
         launchAngleDeg: sol.launchAngleDeg,
         isBonusFruit: true,
+        gravityScale: 1,
       };
       this.pendingLaunches.push({
         spawnAtSec: this.elapsedPlaySec + item.delaySec,
@@ -1175,6 +1257,7 @@ export class FruitNinjaEngine {
       this.screenFlashColor = '#ffffff';
       this.screenFlashAlpha = 0.82;
       this.hitstopUntilMs = nowMs + 65;
+      this.deathCause = 'bomb';
 
       for (let i = 0; i < 36; i++) {
         const a = Math.random() * Math.PI * 2;
@@ -1392,6 +1475,7 @@ export class FruitNinjaEngine {
       this.score += bonus;
       this.events.push({ type: 'slice', x: this.comboCenterX, y: this.comboCenterY, color: COMBO_SLICE_COLOR, points: bonus });
       this.maxCombo = Math.max(this.maxCombo, this.comboCount);
+      if (this.comboCount >= 4) this.lastCombo4AtSec = this.elapsedPlaySec;
       this.sound.playCombo(this.comboCount);
       this.callbacks.onFeedback(FEEDBACK_COMBO, Math.min(1, bonus / 5));
       this.hitstopUntilMs = nowMs + 18;
@@ -1716,14 +1800,32 @@ export class FruitNinjaEngine {
           }
 
           // Spawn a closed geode when cooldown elapses and no bombs/powers/geodes are active
-          if (
+          if (this.mode === 'classic') {
+            const geodeCtx = {
+              elapsedSec: this.elapsedPlaySec,
+              sample: stageAt(this.elapsedPlaySec),
+              lives: this.lives,
+              maxLives: this.maxLives,
+              powerActive: Boolean(this.activePower),
+              geodeInFlight: this.geodes.length > 0,
+              bombInFlight: this.entities.some((e) => e.kind === 'bomb'),
+              peakClearedClean: this.peakClearedClean,
+              recentCombo4: this.elapsedPlaySec - this.lastCombo4AtSec <= 10,
+            };
+            if (this.geodeDirector.shouldSpawn(geodeCtx)) {
+              const kind = this.geodeDirector.pickKind(geodeCtx);
+              const power = kind === 'geode_relic' ? this.geodeDirector.pickPower(geodeCtx) : undefined;
+              this.spawnGeode(kind, power);
+              this.peakClearedClean = false;
+            }
+          } else if (
             !this.activePower &&
             this.geodes.length === 0 &&
             this.elapsedPlaySec >= this.nextGeodeAtSec &&
             !this.entities.some((e) => e.kind === 'bomb')
           ) {
             this.spawnGeode();
-            this.nextGeodeAtSec = this.elapsedPlaySec + (this.mode === 'zen' ? 16 : 24) + Math.random() * 7;
+            this.nextGeodeAtSec = this.elapsedPlaySec + 16 + Math.random() * 7;
           }
 
           this.waveTimerSec -= simDt;
@@ -1767,7 +1869,7 @@ export class FruitNinjaEngine {
 
       e.x += e.vx * simDt;
       e.y += e.vy * simDt;
-      e.vy += gravity * simDt;
+      e.vy += gravity * (e.gravityScale ?? 1) * simDt;
       e.rotX += e.vrX * simDt;
       e.rotY += e.vrY * simDt;
       e.rotZ += e.vrZ * simDt;
@@ -1780,6 +1882,10 @@ export class FruitNinjaEngine {
         if (this.phase === 'playing' && this.mode === 'classic' && e.kind !== 'bomb' && !e.isBonusFruit && e.enteredScreen) {
           this.lives = Math.max(0, this.lives - 1);
           this.events.push({ type: 'lifeLost', lives: this.lives });
+          if (this.stageIndex > 0) {
+            this.missesByStage[this.stageIndex - 1] = (this.missesByStage[this.stageIndex - 1] ?? 0) + 1;
+          }
+          if (this.lives <= 0) this.deathCause = 'misses';
           this.sound.playMiss();
           this.callbacks.onFeedback(FEEDBACK_MISS, 0.7);
           this.screenFlashColor = '#ef4444';

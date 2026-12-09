@@ -356,13 +356,18 @@ test('geode_relic single-slice triggers slow_mo, frenzy, double_points, wide_bla
       rock.update(0.6);
 
       // Drop 2 fruits so lives == 1
+      const internals = engine as unknown as { entities: unknown[] };
       for (let i = 0; i < 400 && scene.hud.lives > 1; i++) {
+        // One fruit in flight at a time, so two drops can never land in the same frame.
+        if (internals.entities.length > 1) internals.entities = internals.entities.slice(0, 1);
         nowMs.value += 30;
         scene = engine.update(0.03, nowMs.value, new ControllerPipeline().state, false, false);
         rock.sync(scene);
         rock.update(0.03);
       }
       assert.equal(scene.hud.lives, 1);
+      // Clear the rest of the wave so a third drop cannot end the run while the relic rises.
+      internals.entities = [];
 
       const g = engine.spawnGeode('geode_relic', 'reset_lives');
       for (let i = 0; i < 15; i++) {

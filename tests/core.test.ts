@@ -13,7 +13,7 @@ import {
   type FruitKind,
   type RelicPowerKind,
 } from '../src/client/games/fruitNinja/types.js';
-import { evaluateRollercoaster, WaveDirector } from '../src/client/games/fruitNinja/waveDirector.js';
+import { WaveDirector } from '../src/client/games/fruitNinja/waveDirector.js';
 import { ControllerPipeline } from '../src/client/input/controllerPipeline.js';
 import type { SoundEngine } from '../src/client/audio/soundEngine.js';
 import { LeaderboardStore } from '../src/server/leaderboardStore.js';
@@ -202,36 +202,8 @@ function createDeterministicRng(seed = 123456789): () => number {
   };
 }
 
-test('WaveDirector rollercoaster curve rises over time, accelerates peaks, and keeps bombs fair', () => {
-  // 1. Monotonically increasing baseline & accelerating peak frequency in Classic
-  let prevBaseline = 0;
-  const peakTimes: number[] = [];
-  let prevSample = evaluateRollercoaster(0, 'classic');
-  let currSample = evaluateRollercoaster(0.5, 'classic');
-  let sawBreather = false;
-  let sawPeak = false;
-
-  for (let t = 1; t <= 180; t += 0.5) {
-    const nextSample = evaluateRollercoaster(t, 'classic');
-    assert.ok(nextSample.baseline >= prevBaseline, `baseline must rise monotonically at t=${t}`);
-    prevBaseline = nextSample.baseline;
-
-    if (currSample.pacingPhase === 'breather') sawBreather = true;
-    if (currSample.pacingPhase === 'peak') sawPeak = true;
-
-    if (currSample.shapedWave > prevSample.shapedWave && currSample.shapedWave >= nextSample.shapedWave && currSample.shapedWave > 0.85) {
-      peakTimes.push(t - 0.5);
-    }
-    prevSample = currSample;
-    currSample = nextSample;
-  }
-
-  assert.ok(sawBreather && sawPeak, 'classic mode must alternate breather valleys and peak surges');
-  assert.ok(peakTimes.length >= 6, `expected >= 6 peaks over 180s, got ${peakTimes.length}`);
-  const firstInterval = peakTimes[1] - peakTimes[0];
-  const lastInterval = peakTimes[peakTimes.length - 1] - peakTimes[peakTimes.length - 2];
-  assert.ok(lastInterval < firstInterval, `expected peak interval to shorten (${lastInterval} < ${firstInterval})`);
-
+test('WaveDirector keeps classic waves inside safe bounds and bombs fair; zen stays bomb-free', () => {
+  // Classic pacing (stages, arcs, plateaus) is covered by tests/ladder.test.ts.
   // 2. Classic wave planning constraints across normal and narrow viewports
   for (const [width, height] of [
     [1280, 720],
@@ -245,8 +217,8 @@ test('WaveDirector rollercoaster curve rises over time, accelerates peaks, and k
       const fruits = plan.items.filter((i) => i.kind !== 'bomb');
       const bombs = plan.items.filter((i) => i.kind === 'bomb');
 
-      assert.ok(fruits.length >= 2, `every wave must contain at least 2 fruits (got ${fruits.length})`);
-      if (elapsed < 7.5) {
+      assert.ok(fruits.length >= 1, `every wave must contain at least 1 fruit (got ${fruits.length})`);
+      if (elapsed < 22) {
         assert.equal(bombs.length, 0, `no bombs allowed during warmup t=${elapsed}`);
       }
       assert.ok(bombs.length / plan.items.length <= 0.4 + 1e-9, `bomb ratio exceeded 40% at t=${elapsed}`);

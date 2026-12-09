@@ -1672,6 +1672,42 @@ body,
   padding: 0 2px;
 }
 
+.dock-stage-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px 10px;
+  padding: 0 12px 12px;
+  font-family: var(--font-stone-ui);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dock-stage-reached {
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(236, 232, 250, 0.92);
+}
+
+.dock-stage-record {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(206, 202, 224, 0.66);
+}
+
+.dock-stage-record.is-new {
+  color: #e4d8ff;
+  text-shadow: 0 0 10px rgba(185, 103, 255, 0.55);
+}
+
+.dock-stage-cause {
+  flex-basis: 100%;
+  text-align: center;
+  font-size: 11px;
+  color: rgba(248, 113, 113, 0.78);
+}
+
 .dock-save-label {
   font-family: var(--font-stone-ui);
   font-size: 14px;

@@ -503,6 +503,8 @@ export interface FruitEntity {
   enteredScreen: boolean;
   /** Bonus fruits launched by geode_swarm never deduct lives on drop */
   isBonusFruit?: boolean;
+  /** Gravity multiplier from the classic stage speed (speed²); undefined = 1 */
+  gravityScale?: number;
   /** Optional menu/floating crystal orb behavior */
   menuAction?: MenuAction;
   menuTitle?: string;
@@ -615,6 +617,13 @@ export interface GameHudSnapshot {
   fruitsSliced: number;
   labHits: number;
   pacingPhase?: PacingPhase;
+  /** Classic ladder stage (1-based); 0 or undefined outside Classic */
+  stageIndex?: number;
+  stageName?: string;
+  bestStageClassic?: number;
+  deathCause?: 'bomb' | 'misses' | null;
+  /** True after a Classic game over that beat the previous best stage */
+  newStageRecord?: boolean;
 }
 
 /** Colour of the combo-bonus `slice` event (a light, not a fruit). */
