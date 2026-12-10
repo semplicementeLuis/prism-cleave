@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { quatFromDeviceOrientation } from '../../shared/math.js';
 import {
   FEEDBACK_BOMB,
@@ -15,6 +15,18 @@ import {
   type GameStatePayload,
 } from '../../shared/protocol.js';
 import { SoundEngine } from '../audio/soundEngine.js';
+import { GEM_COLORS, Gem, Icon } from '../ui/crystal.js';
+import {
+  CHAIN_WINDOW_MS,
+  EMPTY_CHAIN,
+  chainAfterSlice,
+  chainBroken,
+  chainColor,
+  chainTier,
+  phaseButton,
+  phaseHint,
+  type ChainState,
+} from '../ui/controllerModel.js';
 import {
   ControllerTransport,
   type ControllerTransportStatus,
@@ -25,9 +37,24 @@ interface WakeLockSentinelLike {
   release: () => Promise<void>;
 }
 
-interface GlowPulse {
-  tone: 'cyan' | 'gold' | 'red' | 'green';
+/** The last thing that happened, replayed as a one-shot animation (re-keyed each time). */
+interface Fx {
+  kind: 'slice' | 'combo' | 'bomb' | 'miss' | 'calib' | 'start';
   key: number;
+  chain: number;
+  color: string;
+}
+
+const SHARDS_SLICE = 7;
+const SHARDS_COMBO = 14;
+
+/** Haptics where the browser has them (Android Chrome); a silent no-op on iOS Safari. */
+function buzz(pattern: number | number[]): void {
+  try {
+    navigator.vibrate?.(pattern);
+  } catch {
+    /* ignore */
+  }
 }
 
 type SensitivityPreset = 'low' | 'medium' | 'high';
@@ -76,7 +103,10 @@ export function ControllerPage() {
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [sendHz, setSendHz] = useState(0);
   const [rippleKey, setRippleKey] = useState(0);
-  const [pulse, setPulse] = useState<GlowPulse | null>(null);
+  const [fx, setFx] = useState<Fx | null>(null);
+  const [chain, setChain] = useState(0);
+  const chainRef = useRef<ChainState>(EMPTY_CHAIN);
+  const chainTimerRef = useRef<number | null>(null);
 
   const transportRef = useRef<ControllerTransport | null>(null);
   const soundRef = useRef<SoundEngine | null>(null);
@@ -118,9 +148,26 @@ export function ControllerPage() {
     };
   }, []);
 
-  const triggerGlow = (tone: GlowPulse['tone']) => {
-    setPulse({ tone, key: Date.now() + Math.random() });
+  const fireFx = (kind: Fx['kind'], color: string) => {
+    setFx({ kind, key: Date.now() + Math.random(), chain: chainRef.current.count, color });
   };
+
+  /** The displayed chain follows the model, and fades out on its own once the window closes. */
+  const publishChain = (next: ChainState) => {
+    chainRef.current = next;
+    setChain(next.count);
+    if (chainTimerRef.current != null) window.clearTimeout(chainTimerRef.current);
+    if (next.count > 0) {
+      chainTimerRef.current = window.setTimeout(() => setChain(0), CHAIN_WINDOW_MS);
+    }
+  };
+
+  useEffect(
+    () => () => {
+      if (chainTimerRef.current != null) window.clearTimeout(chainTimerRef.current);
+    },
+    [],
+  );
 
   const acquireWakeLock = async () => {
     try {
@@ -141,31 +188,48 @@ export function ControllerPage() {
 
     const handleFeedback = (fb: FeedbackPacket) => {
       switch (fb.kind) {
-        case FEEDBACK_SLICE:
-          triggerGlow('cyan');
-          if (phoneAudioRef.current) soundRef.current?.playSlice(0, 1);
+        case FEEDBACK_SLICE: {
+          const next = chainAfterSlice(chainRef.current, performance.now());
+          publishChain(next);
+          fireFx('slice', chainColor(next.count));
+          buzz(next.count >= 5 ? 14 : 8);
+          if (phoneAudioRef.current) soundRef.current?.playSlice(Math.max(0, next.count - 1), 1);
           break;
+        }
         case FEEDBACK_COMBO:
-          triggerGlow('gold');
-          if (phoneAudioRef.current) soundRef.current?.playCombo(3);
+          fireFx('combo', GEM_COLORS.topaz);
+          buzz([14, 40, 22]);
+          if (phoneAudioRef.current) soundRef.current?.playCombo(Math.max(3, chainRef.current.count));
           break;
         case FEEDBACK_BOMB:
-          triggerGlow('red');
+          publishChain(chainBroken(chainRef.current));
+          fireFx('bomb', GEM_COLORS.ruby);
+          buzz([60, 40, 90]);
           if (phoneAudioRef.current) soundRef.current?.playBombExplode();
           break;
         case FEEDBACK_MISS:
-          triggerGlow('red');
+          publishChain(chainBroken(chainRef.current));
+          fireFx('miss', GEM_COLORS.ruby);
+          buzz(24);
           break;
         case FEEDBACK_CALIBRATED:
-          triggerGlow('cyan');
+          fireFx('calib', GEM_COLORS.ice);
           break;
         case FEEDBACK_GAME_START:
-          triggerGlow('green');
+          publishChain(EMPTY_CHAIN);
+          fireFx('start', GEM_COLORS.emerald);
+          buzz(18);
           break;
         default:
           break;
       }
     };
+
+    // Dev only: replay host feedback from the console, e.g. __ctlFeedback(1) for a slice, 2 combo, 3 bomb.
+    if (import.meta.env.DEV) {
+      (window as unknown as { __ctlFeedback?: (kind: number) => void }).__ctlFeedback = (kind) =>
+        handleFeedback({ kind, intensity: 1 });
+    }
 
     const transport = new ControllerTransport(roomId, {
       onStatus: setConnStatus,
@@ -269,7 +333,7 @@ export function ControllerPage() {
     setPermError(null);
     const cleaned = roomId.trim().toUpperCase();
     if (!cleaned) {
-      setPermError('Inserisci il codice stanza.');
+      setPermError('Enter the room code.');
       return;
     }
     setRoomId(cleaned);
@@ -288,11 +352,11 @@ export function ControllerPage() {
 
       const [orientRes, motionRes] = await Promise.all([pOrient, pMotion]);
       if (orientRes !== 'granted' && motionRes !== 'granted') {
-        setPermError('Permesso movimento negato. Ricarica la pagina e tocca "Consenti".');
+        setPermError('Motion permission denied. Reload the page and tap "Allow".');
         return;
       }
     } catch {
-      setPermError('Sensori non disponibili su questa pagina.');
+      setPermError('Sensors are not available on this page.');
       return;
     }
 
@@ -304,7 +368,8 @@ export function ControllerPage() {
   const triggerRecenter = () => {
     pendingRecenterRef.current = true;
     setRippleKey((k) => k + 1);
-    triggerGlow('cyan');
+    fireFx('calib', GEM_COLORS.ice);
+    buzz(10);
     flushNowRef.current?.();
     if (phoneAudioRef.current) soundRef.current?.playCalibrate();
   };
@@ -317,263 +382,262 @@ export function ControllerPage() {
 
   const sendCommand = (action: GameCommandAction) => {
     transportRef.current?.sendGameCommand(action);
-    triggerGlow('cyan');
+    buzz(10);
     if (phoneAudioRef.current) soundRef.current?.playCalibrate();
   };
 
-  /* ========== STATE 1: MINIMAL ONBOARDING ========== */
+  /* ========== STATE 1: ONBOARDING ========== */
   if (!activated) {
     return (
-      <div className="phone-shell phone-start">
-        <div className="phone-start-inner">
-          <div className="phone-hero-icon" aria-hidden="true">
-            <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
-              <path
-                d="M14 48C22 30 38 18 58 14"
-                stroke="url(#bladeGrad)"
-                strokeWidth="3.5"
-                strokeLinecap="round"
-              />
-              <rect
-                x="26"
-                y="22"
-                width="20"
-                height="34"
-                rx="5"
-                stroke="#f8fafc"
-                strokeWidth="2.2"
-                fill="rgba(255,255,255,0.04)"
-              />
-              <line x1="33" y1="51" x2="39" y2="51" stroke="rgba(255,255,255,0.5)" strokeWidth="2" strokeLinecap="round" />
-              <circle cx="58" cy="14" r="3.5" fill="#38bdf8" />
-              <defs>
-                <linearGradient id="bladeGrad" x1="14" y1="48" x2="58" y2="14" gradientUnits="userSpaceOnUse">
-                  <stop stopColor="#38bdf8" stopOpacity="0" />
-                  <stop offset="1" stopColor="#38bdf8" />
-                </linearGradient>
-              </defs>
-            </svg>
+      <div className="ctl ctl-start">
+        <div className="ctl-start-inner">
+          <div className="ctl-start-gem" aria-hidden="true">
+            <Gem color={GEM_COLORS.amethyst} size={112} sides={8} />
           </div>
 
-          <h1 className="phone-title">Prism Cleave</h1>
-          <p className="phone-subtitle">Punta l’iPhone verso lo schermo del PC</p>
+          <h1 className="ctl-start-title">Prism Cleave</h1>
+          <p className="ctl-start-sub">Your phone is the blade. Point it at the PC screen.</p>
 
           {!hasUrlRoom && (
             <input
-              className="phone-code-input"
+              className="ctl-code-input"
               type="text"
               maxLength={6}
               value={roomId}
               onChange={(e) => setRoomId(e.target.value.toUpperCase())}
-              placeholder="CODICE"
+              placeholder="CODE"
               autoCapitalize="characters"
               autoCorrect="off"
+              aria-label="Room code"
             />
           )}
 
-          {permError && <p className="phone-error">{permError}</p>}
+          {permError && <p className="ctl-error">{permError}</p>}
 
-          <button className="phone-start-btn" onClick={handleActivate}>
-            Inizia
+          <button className="ctl-start-btn" onClick={handleActivate}>
+            Draw the blade
           </button>
+          <p className="ctl-start-note">Motion access is needed to aim.</p>
         </div>
       </div>
     );
   }
 
-  /* ========== STATE 2: REFINED ACTIVE CONTROLLER ========== */
+  /* ========== STATE 2: THE CONTROLLER ========== */
   const isConnected = connStatus.status === 'joined';
-  const statusDotClass = !isConnected
-    ? 'status-dot-off'
-    : connStatus.transport === 'webrtc'
-      ? 'status-dot-p2p'
-      : 'status-dot-ws';
-
   const statusText = isConnected
-    ? 'Connesso'
+    ? connStatus.transport === 'webrtc'
+      ? 'Linked · direct'
+      : 'Linked · relay'
     : connStatus.status === 'host_disconnected'
-      ? 'PC disconnesso'
+      ? 'PC disconnected'
       : connStatus.status === 'error'
-        ? 'Stanza non trovata'
-        : 'Connessione...';
+        ? 'Room not found'
+        : 'Connecting…';
 
-  const canPause = gameState.phase === 'playing' || gameState.phase === 'paused';
-  const isPaused = gameState.phase === 'paused';
+  const phaseBtn = phaseButton(gameState.phase);
+  const armed = holdMode && touchDown;
+  const tier = chainTier(chain);
+  const tierColor = chainColor(chain);
+  const best = Math.max(gameState.best, gameState.score);
+  const showScore = gameState.phase !== 'menu' && gameState.phase !== 'lab';
+  const shardCount = fx?.kind === 'combo' ? SHARDS_COMBO : SHARDS_SLICE;
+
+  const padDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!holdMode) {
+      triggerRecenter();
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setThumb(true);
+  };
+  const padUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (holdMode) setThumb(false);
+  };
 
   return (
-    <div className={`phone-shell phone-play ${touchDown ? 'phone-play-armed' : ''}`}>
-      {pulse && <div key={pulse.key} className={`phone-glow phone-glow-${pulse.tone}`} />}
-
-      {/* Unified Header: Status dot + Pause + Settings gear */}
-      <header className="phone-header">
-        <div className="phone-status">
-          <span className={`status-dot ${statusDotClass}`} />
-          <span>{statusText}</span>
-        </div>
-
-        <div className="phone-header-actions">
-          <button
-            className={`phone-gear-btn ${isPaused ? 'is-active' : ''}`}
-            aria-label={isPaused ? 'Riprendi' : 'Pausa'}
-            disabled={!canPause}
-            onClick={() => sendCommand('toggle_pause')}
-          >
-            {isPaused ? (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M7 5v14l11-7-11-7z" />
-              </svg>
-            ) : (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                <rect x="6" y="5" width="4" height="14" rx="1" />
-                <rect x="14" y="5" width="4" height="14" rx="1" />
-              </svg>
-            )}
-          </button>
-
-          <button
-            className="phone-gear-btn"
-            aria-label="Impostazioni"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-          </button>
-        </div>
-      </header>
-
-      {/* Compact Non-Blocking Phase Banner (Game Over / Pause) */}
-      {(gameState.phase === 'gameover' || gameState.phase === 'paused') && (
-        <div className="phone-phase-banner">
-          {gameState.phase === 'gameover' ? (
-            <>
-              <span className="phone-banner-eyebrow">
-                {gameState.mode === 'zen' ? 'Tempo scaduto' : 'Partita terminata'}
-              </span>
-              <strong className="phone-banner-score">{gameState.score} PT</strong>
-              <span className="phone-banner-meta">Record: {Math.max(gameState.best, gameState.score)}</span>
-            </>
-          ) : (
-            <>
-              <span className="phone-banner-eyebrow">In pausa</span>
-              <span className="phone-banner-meta">Taglia un cristallo sullo schermo o premi ▶</span>
-            </>
-          )}
-        </div>
+    <div
+      className={[
+        'ctl',
+        'ctl-play',
+        `ctl-tier-${tier}`,
+        armed ? 'is-armed' : '',
+        gameState.phase === 'paused' ? 'is-paused' : '',
+        isConnected ? '' : 'is-offline',
+      ].join(' ')}
+      style={{ ['--tier' as string]: tierColor }}
+    >
+      <div className="ctl-aura" aria-hidden="true" />
+      {fx && (
+        <div
+          key={`flash-${fx.key}`}
+          className={`ctl-flash ctl-flash-${fx.kind}`}
+          style={{ ['--fx' as string]: fx.color }}
+          aria-hidden="true"
+        />
       )}
 
-      {/* Always-live Gyro Control Surface */}
-      {holdMode ? (
-        <main className="phone-stage">
-          <div
-            className={`phone-orb phone-orb-hold ${touchDown ? 'is-pressed' : ''}`}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setThumb(true);
-            }}
-            onPointerUp={(e) => {
-              e.preventDefault();
-              setThumb(false);
-            }}
-            onPointerCancel={() => setThumb(false)}
-          >
-            <div className="orb-ring" />
-            <span className="orb-label">{touchDown ? 'Lama attiva' : 'Tieni premuto'}</span>
-          </div>
+      {/* Top: status and the (deliberately out-of-the-way) settings stone */}
+      <header className="ctl-top">
+        <div className="ctl-status" role="status">
+          <span className={`geo-status-gem ${isConnected ? 'is-lit' : ''}`} />
+          <span>{statusText}</span>
+        </div>
+        <button className="ctl-settings" aria-label="Settings" onClick={() => setSettingsOpen(true)}>
+          <Icon name="settings" size={20} />
+        </button>
+      </header>
 
-          <button
-            className="phone-recenter-pill"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              triggerRecenter();
-            }}
-          >
-            Ricentra mirino
-          </button>
+      {/* Middle: the crystal that reacts to every cut. Look, don't touch. */}
+      <section className="ctl-display" aria-live="polite">
+        <div
+          key={fx ? `gem-${fx.key}` : 'gem'}
+          className={`ctl-crystal ${fx ? `ctl-crystal-${fx.kind}` : ''}`}
+        >
+          <div className="ctl-crystal-halo" />
+          <Gem color={gameState.phase === 'paused' ? GEM_COLORS.diamond : tierColor} size={132} sides={8} />
+          {fx && (fx.kind === 'slice' || fx.kind === 'combo') && (
+            <div className="ctl-shards" style={{ ['--fx' as string]: fx.color }} aria-hidden="true">
+              {Array.from({ length: shardCount }, (_, i) => (
+                <span
+                  key={i}
+                  style={{
+                    ['--a' as string]: `${(360 / shardCount) * i + (fx.key % 37)}deg`,
+                    ['--d' as string]: `${fx.kind === 'combo' ? 120 + (i % 3) * 22 : 70 + (i % 3) * 14}px`,
+                  }}
+                />
+              ))}
+            </div>
+          )}
+          {fx?.kind === 'bomb' && <div className="ctl-crack" aria-hidden="true" />}
+        </div>
 
-          <p className="phone-hint">
-            {gameState.phase === 'playing'
-              ? 'Tieni premuto e muovi il polso per tagliare'
-              : 'Taglia un cristallo sullo schermo'}
+        <div className="ctl-readout">
+          {chain >= 2 ? (
+            <div key={`chain-${chain}`} className="ctl-chain">
+              <span className="ctl-chain-x">×{chain}</span>
+              <span className="ctl-chain-word">{fx?.kind === 'combo' ? 'Combo' : 'Chain'}</span>
+            </div>
+          ) : fx?.kind === 'combo' ? (
+            <div key={`combo-${fx.key}`} className="ctl-chain">
+              <span className="ctl-chain-word ctl-chain-solo">Combo</span>
+            </div>
+          ) : showScore ? (
+            <div className="ctl-score">
+              <strong>{gameState.score}</strong>
+              <span>{gameState.phase === 'gameover' ? `Best ${best}` : `Best ${best}`}</span>
+            </div>
+          ) : (
+            <div className="ctl-score ctl-score-idle">
+              <span>{gameState.mode === 'zen' ? 'Zen' : 'Classic'}</span>
+            </div>
+          )}
+          <p className="ctl-hint">
+            {gameState.phase === 'gameover'
+              ? `${gameState.mode === 'zen' ? "Time's up" : 'Game over'} · ${gameState.score} pts`
+              : phaseHint(gameState.phase, holdMode, armed)}
           </p>
-        </main>
-      ) : (
-        <main
-          className="phone-stage phone-stage-tap"
+        </div>
+      </section>
+
+      {/* Thumb zone: two secondary stones far apart, then the big blade crystal */}
+      <nav className="ctl-actions" aria-label="Controls">
+        <button
+          className="ctl-stone ctl-stone-recenter"
           onPointerDown={(e) => {
             e.preventDefault();
             triggerRecenter();
           }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') triggerRecenter();
+          }}
         >
-          <div className="phone-orb phone-orb-center">
-            {rippleKey > 0 && <span key={rippleKey} className="orb-ripple" />}
-            <div className="orb-crosshair" aria-hidden="true">
-              <span />
-              <span />
-            </div>
-            <span className="orb-label">Ricentra</span>
+          {rippleKey > 0 && <span key={rippleKey} className="ctl-stone-ripple" aria-hidden="true" />}
+          <Icon name="recenter" size={22} />
+          <span>Recenter</span>
+        </button>
+        <button
+          className={`ctl-stone ctl-stone-phase ${phaseBtn.icon === 'play' ? 'is-lit' : ''}`}
+          disabled={!phaseBtn.action}
+          onClick={() => phaseBtn.action && sendCommand(phaseBtn.action)}
+        >
+          <Icon name={phaseBtn.icon} size={22} />
+          <span>{phaseBtn.label}</span>
+        </button>
+      </nav>
+
+      <div className="ctl-pad-wrap">
+        <div className="ctl-pad-glow" aria-hidden="true" />
+        <div
+          className={`ctl-pad ${armed ? 'is-pressed' : ''} ${holdMode ? '' : 'ctl-pad-auto'}`}
+          role="button"
+          aria-pressed={holdMode ? armed : undefined}
+          aria-label={holdMode ? 'Hold to slice' : 'Tap to recenter'}
+          onPointerDown={padDown}
+          onPointerUp={padUp}
+          onPointerCancel={() => holdMode && setThumb(false)}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <svg className="ctl-pad-facets" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M8 0 L22 22 M92 0 L78 22 M8 100 L22 78 M92 100 L78 78 M0 14 L22 22 M100 14 L78 22 M0 86 L22 78 M100 86 L78 78" />
+            <path d="M22 22 H78 V78 H22 Z" />
+          </svg>
+          <div className="ctl-pad-shine" aria-hidden="true" />
+          <div className="ctl-pad-label">
+            {holdMode ? (
+              <>
+                <span className="ctl-pad-title">{armed ? 'Blade live' : 'Hold to slice'}</span>
+                <span className="ctl-pad-sub">{armed ? 'release to sheathe' : 'keep your thumb here'}</span>
+              </>
+            ) : (
+              <>
+                <span className="ctl-pad-title">Tap to recenter</span>
+                <span className="ctl-pad-sub">automatic blade is on</span>
+              </>
+            )}
           </div>
+        </div>
+      </div>
 
-          <p className="phone-hint">
-            {gameState.phase === 'playing'
-              ? 'Tocca per centrare • Muovi il polso per tagliare'
-              : 'Taglia un cristallo sullo schermo'}
-          </p>
-        </main>
-      )}
-
-      {/* Slide-up Minimal Settings Sheet */}
+      {/* Settings: a stone sheet that slides up */}
       {settingsOpen && (
-        <div className="sheet-backdrop" onClick={() => setSettingsOpen(false)}>
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-backdrop ctl-sheet-backdrop" onClick={() => setSettingsOpen(false)}>
+          <div className="sheet-panel ctl-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-handle" />
             <div className="sheet-header">
-              <h2>Impostazioni</h2>
+              <h2 className="geo-section-title">Settings</h2>
               <button className="sheet-done" onClick={() => setSettingsOpen(false)}>
-                Fine
+                Done
               </button>
             </div>
 
             <div className="sheet-group">
-              <span className="sheet-label">Modalità taglio</span>
+              <span className="sheet-label">Slice mode</span>
               <div className="seg-control">
-                <button className={!holdMode ? 'active' : ''} onClick={() => setHoldMode(false)}>
-                  Automatico
-                </button>
                 <button className={holdMode ? 'active' : ''} onClick={() => setHoldMode(true)}>
-                  Tieni premuto
+                  Hold to slice
+                </button>
+                <button className={!holdMode ? 'active' : ''} onClick={() => setHoldMode(false)}>
+                  Automatic
                 </button>
               </div>
             </div>
 
             <div className="sheet-group">
-              <span className="sheet-label">Sensibilità</span>
+              <span className="sheet-label">Sensitivity</span>
               <div className="seg-control seg-3">
-                <button
-                  className={sensitivity === 'low' ? 'active' : ''}
-                  onClick={() => setSensitivity('low')}
-                >
-                  Bassa
-                </button>
-                <button
-                  className={sensitivity === 'medium' ? 'active' : ''}
-                  onClick={() => setSensitivity('medium')}
-                >
-                  Media
-                </button>
-                <button
-                  className={sensitivity === 'high' ? 'active' : ''}
-                  onClick={() => setSensitivity('high')}
-                >
-                  Alta
-                </button>
+                {(['low', 'medium', 'high'] as const).map((s) => (
+                  <button key={s} className={sensitivity === s ? 'active' : ''} onClick={() => setSensitivity(s)}>
+                    {s === 'low' ? 'Low' : s === 'medium' ? 'Medium' : 'High'}
+                  </button>
+                ))}
               </div>
             </div>
 
             <div className="sheet-row-switch">
-              <span>Suono sul telefono</span>
+              <span>Phone audio</span>
               <button
                 role="switch"
                 aria-checked={phoneAudio}
@@ -586,6 +650,18 @@ export function ControllerPage() {
                 <span />
               </button>
             </div>
+
+            {gameState.phase !== 'menu' && gameState.phase !== 'lab' && (
+              <button
+                className="ctl-sheet-menu"
+                onClick={() => {
+                  sendCommand('back_menu');
+                  setSettingsOpen(false);
+                }}
+              >
+                Back to menu
+              </button>
+            )}
 
             <div className="sheet-meta">
               {connStatus.transport === 'webrtc' ? 'P2P WebRTC' : 'WebSocket'} • {sendHz} Hz • WakeLock{' '}

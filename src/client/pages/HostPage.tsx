@@ -248,7 +248,7 @@ export function HostPage() {
       setLeaderboardEntries(data.entries);
       setLeaderboardTotal(data.totalCount);
     } catch {
-      setLeaderboardError('Classifica non raggiungibile al momento');
+      setLeaderboardError('Leaderboard is currently unavailable');
     } finally {
       setLeaderboardLoading(false);
     }
@@ -880,7 +880,7 @@ export function HostPage() {
         ? 'WS'
         : tuning.mouseMode
           ? 'Mouse'
-          : 'In attesa';
+          : 'Waiting';
 
   const connection = connectionSummary({
     controllerConnected: telemetry.controllerConnected,
@@ -922,7 +922,7 @@ export function HostPage() {
     if (!hud || hud.mode !== 'classic' || hud.score <= 0 || savingRecord || savedRecord) return;
     const cleanName = sanitizePlayerName(playerName);
     if (!cleanName) {
-      setSaveError('Inserisci il tuo nome per salvare il record');
+      setSaveError('Enter your name to save your score');
       return;
     }
     setSavingRecord(true);
@@ -944,7 +944,7 @@ export function HostPage() {
       setSavedRecord({ entryId: res.entry.id, rank: res.rank });
       soundRef.current?.playCalibrate();
     } catch (err: unknown) {
-      setSaveError(err instanceof Error ? err.message : 'Errore durante il salvataggio');
+      setSaveError(err instanceof Error ? err.message : 'Error saving score');
     } finally {
       setSavingRecord(false);
     }
@@ -1009,7 +1009,7 @@ export function HostPage() {
             soundRef.current?.unlock();
             setShowLeaderboard(true);
           }}
-          title="Apri Classifica Globale (tasto L)"
+          title="Open Global Leaderboard (L key)"
         >
           <StoneSlab seed={73} jag={0.055} points={28} thickness={11} />
           <span className="plaque-inner">
@@ -1030,11 +1030,11 @@ export function HostPage() {
               </svg>
             </span>
             <span className="plaque-copy">
-              <span className="plaque-eyebrow">CLASSIFICA</span>
+              <span className="plaque-eyebrow">LEADERBOARD</span>
               <span className="plaque-champion">
                 {leaderboardEntries[0]
-                  ? `#1 ${leaderboardEntries[0].name} · ${leaderboardEntries[0].score} PT`
-                  : 'Podio Classica'}
+                  ? `#1 ${leaderboardEntries[0].name} · ${leaderboardEntries[0].score} PTS`
+                  : 'Classic Podium'}
               </span>
             </span>
             <span className="plaque-kbd" aria-hidden="true">L</span>
@@ -1062,7 +1062,7 @@ export function HostPage() {
               lineHeight: `${landingLayout.instruction.bottom - landingLayout.instruction.top}px`,
             }}
           >
-            Inquadra il QR code con l’iPhone per iniziare
+            Scan the QR code with your iPhone to start
           </p>
 
           <div className="landing-slab" style={boxStyle(landingLayout.slab)} onClick={(e) => e.stopPropagation()}>
@@ -1083,7 +1083,7 @@ export function HostPage() {
                 <img
                   className="landing-qr-img"
                   src={qr.dataUrl}
-                  alt="QR code per collegare l’iPhone come controller: inquadralo con la fotocamera"
+                  alt="QR code to connect your iPhone as a controller: scan it with your camera"
                   width={landingLayout.qr.qrPx}
                   height={landingLayout.qr.qrPx}
                   draggable={false}
@@ -1092,7 +1092,7 @@ export function HostPage() {
               ) : (
                 <div className={`landing-plate-msg ${qrState === 'unreachable' ? 'is-error' : ''}`}>
                   <span className="landing-plate-title">{plateMessage}</span>
-                  {qrState === 'unreachable' && <span className="landing-plate-sub">Intanto puoi giocare con il mouse</span>}
+                  {qrState === 'unreachable' && <span className="landing-plate-sub">You can play with the mouse in the meantime</span>}
                 </div>
               )}
             </div>
@@ -1121,7 +1121,7 @@ export function HostPage() {
               updateTuning({ mouseMode: true });
             }}
           >
-            Gioca con il Mouse <span className="geo-kbd" aria-hidden="true">M</span>
+            Play with Mouse <span className="geo-kbd" aria-hidden="true">M</span>
           </button>
         </div>
       )}
@@ -1132,24 +1132,24 @@ export function HostPage() {
           ref={dockTabletRef}
           className="gameover-leaderboard-dock stone-tablet"
           style={classicDockStyle}
-          aria-label="Classifica Globale Modalità Classica"
+          aria-label="Global Classic Mode Leaderboard"
         >
           <StoneSlab seed={57} jag={0.026} points={48} thickness={13} etchedBorder />
           <div className="stone-tablet-inner">
             <div className="leaderboard-header dock-header">
-              <h2 className="leaderboard-title dock-title">CLASSIFICA</h2>
+              <h2 className="leaderboard-title dock-title">LEADERBOARD</h2>
             </div>
 
             {(hud.stageIndex ?? 0) > 0 && (
               <div className="dock-stage-line" data-rock-fit>
                 <span className="dock-stage-reached">
-                  Tappa {hud.stageIndex} · {hud.stageName}
+                  Stage {hud.stageIndex} · {hud.stageName}
                 </span>
                 <span className={hud.newStageRecord ? 'dock-stage-record is-new' : 'dock-stage-record'}>
-                  {hud.newStageRecord ? 'Nuovo record' : `Record tappa ${hud.bestStageClassic ?? hud.stageIndex}`}
+                  {hud.newStageRecord ? 'New record' : `Best stage ${hud.bestStageClassic ?? hud.stageIndex}`}
                 </span>
                 {hud.deathCause && (
-                  <span className="dock-stage-cause">{hud.deathCause === 'bomb' ? 'Bomba' : '3 frutti persi'}</span>
+                  <span className="dock-stage-cause">{hud.deathCause === 'bomb' ? 'Bomb' : '3 missed fruits'}</span>
                 )}
               </div>
             )}
@@ -1160,16 +1160,16 @@ export function HostPage() {
                   <div className="record-saved-row">
                     <span className="record-saved-badge">
                       <span className="record-diamond" />
-                      Salvato · #{savedRecord.rank}
+                      Saved · #{savedRecord.rank}
                     </span>
                   </div>
                 ) : (
                   <>
                     <div className="dock-save-meta">
-                      <span className="dock-save-label">Salva punteggio</span>
+                      <span className="dock-save-label">Save score</span>
                       <span className="dock-save-summary">
                         {projectedClassicRank !== null ? `#${projectedClassicRank} · ` : ''}
-                        <strong>{hud.score}</strong> pt
+                        <strong>{hud.score}</strong> pts
                       </span>
                     </div>
                     <form className="dock-save-form" onSubmit={handleSaveClassicRecord}>
@@ -1181,17 +1181,17 @@ export function HostPage() {
                           setPlayerName(e.target.value);
                           if (saveError) setSaveError(null);
                         }}
-                        placeholder="Il tuo nome..."
+                        placeholder="Your name..."
                         maxLength={LEADERBOARD_MAX_NAME_LEN}
                         autoComplete="nickname"
-                        aria-label="Nome giocatore per salvare il record"
+                        aria-label="Player name to save score"
                       />
                       <button
                         type="submit"
                         className="record-save-btn"
                         disabled={savingRecord || !sanitizePlayerName(playerName)}
                       >
-                        {savingRecord ? '...' : 'Salva'}
+                        {savingRecord ? '...' : 'Save'}
                       </button>
                     </form>
                   </>
@@ -1202,14 +1202,14 @@ export function HostPage() {
 
             <div ref={dockBodyRef} className="leaderboard-body dock-body">
               {leaderboardLoading && leaderboardEntries.length === 0 ? (
-                <div className="leaderboard-empty">Caricamento...</div>
+                <div className="leaderboard-empty">Loading...</div>
               ) : leaderboardError && leaderboardEntries.length === 0 ? (
                 <div className="leaderboard-empty">{leaderboardError}</div>
               ) : leaderboardEntries.length === 0 ? (
                 <div className="leaderboard-empty">
                   <div className="leaderboard-empty-diamond" />
-                  <strong>Nessun record</strong>
-                  <span>Inserisci il tuo nome qui sopra.</span>
+                  <strong>No scores yet</strong>
+                  <span>Enter your name above.</span>
                 </div>
               ) : (
                 <ol className="leaderboard-list">
@@ -1236,16 +1236,16 @@ export function HostPage() {
                         <div className="leaderboard-player">
                           <div className="leaderboard-name-line">
                             <span className="leaderboard-name">{entry.name}</span>
-                            {isRecent && <span className="leaderboard-you-tag">TU</span>}
+                            {isRecent && <span className="leaderboard-you-tag">YOU</span>}
                           </div>
                           <span className="leaderboard-meta">
-                            {entry.fruitsSliced} {entry.fruitsSliced === 1 ? 'frutto' : 'frutti'}
+                            {entry.fruitsSliced} {entry.fruitsSliced === 1 ? 'fruit' : 'fruits'}
                             {entry.maxCombo >= 3 ? ` · ${entry.maxCombo}x` : ''}
                           </span>
                         </div>
                         <div className="leaderboard-score">
                           <strong>{entry.score}</strong>
-                          <span>pt</span>
+                          <span>pts</span>
                         </div>
                       </li>
                     );
@@ -1256,7 +1256,7 @@ export function HostPage() {
 
             <div className="leaderboard-footer">
               <span>
-                {leaderboardTotal > 0 ? `${leaderboardTotal} record` : 'Nessun record'}
+                {leaderboardTotal > 0 ? `${leaderboardTotal} ${leaderboardTotal === 1 ? 'score' : 'scores'}` : 'No scores'}
               </span>
               <span className="leaderboard-footer-dot" aria-hidden="true">·</span>
               <button
@@ -1265,7 +1265,7 @@ export function HostPage() {
                 onClick={() => void refreshLeaderboard()}
                 disabled={leaderboardLoading}
               >
-                {leaderboardLoading ? 'Aggiorno...' : 'Aggiorna'}
+                {leaderboardLoading ? 'Refreshing...' : 'Refresh'}
               </button>
             </div>
           </div>
@@ -1278,7 +1278,7 @@ export function HostPage() {
           className="leaderboard-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Classifica Globale Modalità Classica"
+          aria-label="Global Classic Mode Leaderboard"
           onPointerDown={(e) => {
             if (!isPointInsideStoneSlab(modalTabletRef.current, e.clientX, e.clientY, { jag: 0.028, thickness: 14 })) {
               closeLeaderboard();
@@ -1293,12 +1293,12 @@ export function HostPage() {
             <StoneSlab seed={63} jag={0.028} points={46} thickness={14} etchedBorder />
             <div className="stone-tablet-inner">
               <div className="leaderboard-header">
-                <h2 className="leaderboard-title">CLASSIFICA</h2>
+                <h2 className="leaderboard-title">LEADERBOARD</h2>
                 <button
                   type="button"
                   className="btn-close leaderboard-close"
                   onClick={closeLeaderboard}
-                  aria-label="Chiudi classifica"
+                  aria-label="Close leaderboard"
                 >
                   <EngravedCloseGlyph />
                 </button>
@@ -1306,14 +1306,14 @@ export function HostPage() {
 
               <div ref={modalBodyRef} className="leaderboard-body">
                 {leaderboardLoading && leaderboardEntries.length === 0 ? (
-                  <div className="leaderboard-empty">Caricamento...</div>
+                  <div className="leaderboard-empty">Loading...</div>
                 ) : leaderboardError && leaderboardEntries.length === 0 ? (
                   <div className="leaderboard-empty">{leaderboardError}</div>
                 ) : leaderboardEntries.length === 0 ? (
                   <div className="leaderboard-empty">
                     <div className="leaderboard-empty-diamond" />
-                    <strong>Nessun record</strong>
-                    <span>Completa una partita in Classica per inaugurare la classifica.</span>
+                    <strong>No scores yet</strong>
+                    <span>Finish a Classic run to set the first score.</span>
                   </div>
                 ) : (
                   <ol className="leaderboard-list">
@@ -1340,16 +1340,16 @@ export function HostPage() {
                           <div className="leaderboard-player">
                             <div className="leaderboard-name-line">
                               <span className="leaderboard-name">{entry.name}</span>
-                              {isRecent && <span className="leaderboard-you-tag">TU</span>}
+                              {isRecent && <span className="leaderboard-you-tag">YOU</span>}
                             </div>
                             <span className="leaderboard-meta">
-                              {entry.fruitsSliced} {entry.fruitsSliced === 1 ? 'frutto' : 'frutti'}
+                              {entry.fruitsSliced} {entry.fruitsSliced === 1 ? 'fruit' : 'fruits'}
                               {entry.maxCombo >= 3 ? ` · ${entry.maxCombo}x` : ''}
                             </span>
                           </div>
                           <div className="leaderboard-score">
                             <strong>{entry.score}</strong>
-                            <span>pt</span>
+                            <span>pts</span>
                           </div>
                         </li>
                       );
@@ -1360,7 +1360,7 @@ export function HostPage() {
 
               <div className="leaderboard-footer">
                 <span>
-                  {leaderboardTotal > 0 ? `${leaderboardTotal} record` : 'Nessun record'}
+                  {leaderboardTotal > 0 ? `${leaderboardTotal} ${leaderboardTotal === 1 ? 'score' : 'scores'}` : 'No scores'}
                 </span>
                 <span className="leaderboard-footer-dot" aria-hidden="true">·</span>
                 <button
@@ -1369,7 +1369,7 @@ export function HostPage() {
                   onClick={() => void refreshLeaderboard()}
                   disabled={leaderboardLoading}
                 >
-                  {leaderboardLoading ? 'Aggiorno...' : 'Aggiorna'}
+                  {leaderboardLoading ? 'Refreshing...' : 'Refresh'}
                 </button>
               </div>
             </div>
@@ -1384,9 +1384,9 @@ export function HostPage() {
           type="button"
           className="audio-pebble-a11y"
           style={audioButtonBox}
-          aria-label={muted ? 'Audio disattivato' : 'Audio attivo'}
+          aria-label={muted ? 'Audio muted' : 'Audio on'}
           aria-keyshortcuts="A"
-          title={muted ? 'Audio disattivato (A)' : 'Audio attivo (A)'}
+          title={muted ? 'Audio muted (A)' : 'Audio on (A)'}
           onClick={() => {
             rendererRef.current?.audioPebble.triggerPress();
             toggleMute();
@@ -1401,13 +1401,13 @@ export function HostPage() {
       )}
       {showMouseLabel && (
         <p className="visually-hidden">
-          Modalità mouse · gioca con l’iPhone per l’esperienza completa
+          Mouse mode · play with an iPhone for the full experience
         </p>
       )}
 
-      {/* Settings drawer: smooth still stone, Essentials + Avanzate */}
+      {/* Settings drawer: smooth still stone, Essentials + Advanced */}
       {showSettings && !showLanding && (
-        <aside ref={settingsDrawerRef} className="lab-drawer geo-drawer" role="dialog" aria-label="Impostazioni">
+        <aside ref={settingsDrawerRef} className="lab-drawer geo-drawer" role="dialog" aria-label="Settings">
           <StoneSlab
             seed={91}
             jag={0.012}
@@ -1421,20 +1421,20 @@ export function HostPage() {
           />
           <div className="geo-drawer-inner">
             <header className="geo-drawer-head">
-              <h2 className="geo-drawer-title">Impostazioni</h2>
+              <h2 className="geo-drawer-title">Settings</h2>
               <button
                 type="button"
                 className="geo-close"
                 autoFocus
                 onClick={() => setShowSettings(false)}
-                aria-label="Chiudi impostazioni"
+                aria-label="Close settings"
               >
                 <EngravedCloseGlyph />
               </button>
             </header>
 
             <section className="geo-section" aria-labelledby="geo-sec-connection">
-              <h3 className="geo-section-title" id="geo-sec-connection">Connessione</h3>
+              <h3 className="geo-section-title" id="geo-sec-connection">Connection</h3>
               <div className="geo-status">
                 <span className={`geo-status-gem ${connection.lit ? 'is-lit' : ''}`} aria-hidden="true" />
                 <span className="geo-status-text">{connection.text}</span>
@@ -1449,7 +1449,7 @@ export function HostPage() {
                     setShowQrModal(true);
                   }}
                 >
-                  Collega iPhone (QR)
+                  Connect iPhone (QR)
                 </button>
                 <button
                   type="button"
@@ -1457,9 +1457,9 @@ export function HostPage() {
                   onClick={handleRecenter}
                   disabled={!telemetry.controllerConnected}
                   aria-keyshortcuts="C"
-                  title={telemetry.controllerConnected ? 'Ricentra il mirino (C)' : 'Collega l’iPhone per ricentrare'}
+                  title={telemetry.controllerConnected ? 'Recenter reticle (C)' : 'Connect iPhone to recenter'}
                 >
-                  Ricentra <span className="geo-kbd" aria-hidden="true">C</span>
+                  Recenter <span className="geo-kbd" aria-hidden="true">C</span>
                 </button>
               </div>
               <button
@@ -1480,11 +1480,11 @@ export function HostPage() {
             </section>
 
             <section className="geo-section" aria-labelledby="geo-sec-control">
-              <h3 className="geo-section-title" id="geo-sec-control">Controllo</h3>
+              <h3 className="geo-section-title" id="geo-sec-control">Controls</h3>
 
               <div className="geo-slider">
                 <div className="geo-slider-head">
-                  <label htmlFor="geo-gesture">Ampiezza del gesto</label>
+                  <label htmlFor="geo-gesture">Gesture width</label>
                   <output htmlFor="geo-gesture">{gestureWidthLabel(tuning.halfFovXDeg)}</output>
                 </div>
                 <input
@@ -1498,12 +1498,12 @@ export function HostPage() {
                   aria-describedby="geo-gesture-help"
                   onChange={(e) => updateTuning({ halfFovXDeg: Number(e.target.value) })}
                 />
-                <p className="geo-help" id="geo-gesture-help">Quanto muovi il polso per attraversare lo schermo.</p>
+                <p className="geo-help" id="geo-gesture-help">How wide you sweep your wrist to cross the screen.</p>
               </div>
 
               <div className="geo-slider">
                 <div className="geo-slider-head">
-                  <label htmlFor="geo-stability">Stabilità</label>
+                  <label htmlFor="geo-stability">Stability</label>
                   <output htmlFor="geo-stability">{stabilityLabel(tuning.minCutoff)}</output>
                 </div>
                 <input
@@ -1518,15 +1518,15 @@ export function HostPage() {
                   onChange={(e) => updateTuning({ minCutoff: Number(e.target.value) })}
                 />
                 <div className="geo-scale" id="geo-stability-help">
-                  <span>più stabile</span>
+                  <span>steadier</span>
                   <span aria-hidden="true">↔</span>
-                  <span>più reattivo</span>
+                  <span>more responsive</span>
                 </div>
               </div>
 
               <div className="geo-slider">
                 <div className="geo-slider-head">
-                  <label htmlFor="geo-slash">Forza del taglio</label>
+                  <label htmlFor="geo-slash">Slash strength</label>
                   <output htmlFor="geo-slash">{slashStrengthLabel(tuning.slashSpeedThreshold)}</output>
                 </div>
                 <input
@@ -1540,7 +1540,7 @@ export function HostPage() {
                   aria-describedby="geo-slash-help"
                   onChange={(e) => updateTuning({ slashSpeedThreshold: Number(e.target.value) })}
                 />
-                <p className="geo-help" id="geo-slash-help">Quanto deve essere deciso il colpo per tagliare.</p>
+                <p className="geo-help" id="geo-slash-help">How firm a swing must be to register a slice.</p>
               </div>
 
               <button
@@ -1548,7 +1548,7 @@ export function HostPage() {
                 className="geo-text-btn"
                 onClick={() => updateTuning({ ...DEFAULT_TUNING, mouseMode: tuning.mouseMode })}
               >
-                Ripristina predefiniti
+                Reset defaults
               </button>
             </section>
 
@@ -1562,13 +1562,13 @@ export function HostPage() {
               }}
             >
               <summary className="geo-advanced-summary">
-                <span className="geo-section-title">Avanzate</span>
+                <span className="geo-section-title">Advanced</span>
                 <span className="geo-advanced-chevron" aria-hidden="true" />
               </summary>
               <div className="geo-advanced-body">
                 <dl className="geo-stats">
                   <div>
-                    <dt>Trasporto</dt>
+                    <dt>Transport</dt>
                     <dd>{transportLabel}</dd>
                   </div>
                   <div>
@@ -1576,11 +1576,11 @@ export function HostPage() {
                     <dd>{telemetry.rttMs} ms</dd>
                   </div>
                   <div>
-                    <dt>Frequenza</dt>
+                    <dt>Rate</dt>
                     <dd>{telemetry.hz} Hz</dd>
                   </div>
                   <div>
-                    <dt>Persi</dt>
+                    <dt>Dropped</dt>
                     <dd>{telemetry.droppedPackets}</dd>
                   </div>
                 </dl>
@@ -1601,7 +1601,7 @@ export function HostPage() {
 
                 <div className="geo-slider">
                   <div className="geo-slider-head">
-                    <label htmlFor="geo-beta">Reattività (beta)</label>
+                    <label htmlFor="geo-beta">Responsiveness (beta)</label>
                     <output htmlFor="geo-beta" className="geo-mono">{tuning.beta.toFixed(1)}</output>
                   </div>
                   <input
@@ -1623,7 +1623,7 @@ export function HostPage() {
                     </strong>
                   </div>
                   <div>
-                    Velocità <strong>{readout.speed.toFixed(2)}</strong>/s{' '}
+                    Speed <strong>{readout.speed.toFixed(2)}</strong>/s{' '}
                     {readout.isSlashing ? <span className="geo-tag-slash">SLASH</span> : null}
                   </div>
                   <div>

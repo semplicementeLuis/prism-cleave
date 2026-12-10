@@ -144,8 +144,8 @@ test('geode_frenzy enters Focus Mode, pauses Zen timer, chips shell plates, and 
     assert.ok((scene.shellPlates?.length ?? 0) >= 4, 'remaining basalt plates must explode outward');
     assert.ok(scene.shards.some((s) => s.geodeKind === 'geode_frenzy' && !s.isRockShard), 'crystal shards must burst immediately');
     assert.ok(scene.hud.score > 0, 'climax must award bonus points');
-    assert.equal(scene.banner?.headline, `+${scene.hud.score} PUNTI`);
-    assert.ok(scene.banner?.detail.includes('GEOIDE FURIA'));
+    assert.equal(scene.banner?.headline, `+${scene.hud.score} POINTS`);
+    assert.ok(scene.banner?.detail.includes('FURY GEODE'));
   });
 });
 
@@ -178,7 +178,7 @@ test('geode_swarm erupts staggered bonus fruits from edges/bottom without center
     }
     assert.equal(scene.focus, null);
     assert.equal(scene.entities.length, 0, 'swarm fruits must NOT clump at center on the shatter frame');
-    assert.equal(scene.banner?.headline, '+8 FRUTTI');
+    assert.equal(scene.banner?.headline, '+8 FRUITS');
 
     // Step through the staggered launch window (~2.0s) and count distinct spawned bonus fruits
     const spawnedIds = new Set<number>();
@@ -231,7 +231,7 @@ test('geode_relic single-slice triggers slow_mo, frenzy, double_points, wide_bla
         stepIdle(eng, ms, 1.5);
       });
       assert.equal(startScene.activePower?.kind, 'slow_mo');
-      assert.equal(startScene.banner?.headline, 'RALLENTATO');
+      assert.equal(startScene.banner?.headline, 'SLOW-MO');
       const t0 = startScene.hud.timeLeftSec;
       const after1s = stepIdle(engine, nowMs, 1.0, 0.02);
       const deltaZen = t0 - after1s.hud.timeLeftSec;
@@ -284,7 +284,7 @@ test('geode_relic single-slice triggers slow_mo, frenzy, double_points, wide_bla
       const { scene } = sliceRelic('zen', 'time_bonus', (eng, ms) => {
         stepIdle(eng, ms, 12.0);
       });
-      assert.equal(scene.banner?.headline, '+8 SECONDI');
+      assert.equal(scene.banner?.headline, '+8 SECONDS');
       assert.ok(scene.hud.timeLeftSec > 54, `expected Zen time boosted by +8s, got ${scene.hud.timeLeftSec}`);
     }
 
@@ -378,7 +378,7 @@ test('geode_relic single-slice triggers slow_mo, frenzy, double_points, wide_bla
       }
       scene = slashAt(engine, nowMs, g.x, g.y);
       assert.equal(scene.hud.lives, 3);
-      assert.equal(scene.banner?.headline, '3 VITE!');
+      assert.equal(scene.banner?.headline, '3 LIVES!');
       assert.ok(scene.events.some((e) => e.type === 'livesRestored' && e.lives === 3));
 
       rock.sync(scene);

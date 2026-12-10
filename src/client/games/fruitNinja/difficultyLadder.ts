@@ -73,74 +73,74 @@ const TD: LaunchOrigin[] = [...CR, 'top_drop'];
 
 export const STAGES: readonly StageDef[] = [
   {
-    index: 1, name: 'Risveglio', startSec: 0,
+    index: 1, name: 'Awakening', startSec: 0,
     novelty: { kind: 'origin', origin: 'bottom_center' }, origins: BC,
     fruitRate: [1.0, 1.3], waveSize: [1, 2], speed: [0.92, 0.92], apexBand: [0.2, 0.32],
     bombShare: [0, 0], bombClearance: 1, doubleWaveChance: [0, 0], maxOnScreen: 5, allowBombSplit: false,
   },
   {
-    index: 2, name: 'Ampiezza', startSec: 22,
+    index: 2, name: 'Expanse', startSec: 22,
     novelty: { kind: 'origin', origin: 'bottom_wide' }, origins: BW,
     fruitRate: [1.4, 1.7], waveSize: [2, 3], speed: [0.95, 0.95], apexBand: [0.2, 0.32],
     bombShare: [0, 0.08], bombClearance: 1.2, doubleWaveChance: [0, 0], maxOnScreen: 6, allowBombSplit: false,
   },
   {
-    index: 3, name: 'Fianchi', startSec: 48,
+    index: 3, name: 'Flanks', startSec: 48,
     novelty: { kind: 'origin', origin: 'sides' }, origins: SD,
     fruitRate: [1.8, 2.1], waveSize: [2, 4], speed: [0.98, 0.98], apexBand: [0.2, 0.32],
     bombShare: [0.08, 0.08], bombClearance: 1.1, doubleWaveChance: [0, 0.1], maxOnScreen: 7, allowBombSplit: false,
   },
   {
-    index: 4, name: 'Diagonali', startSec: 78,
+    index: 4, name: 'Diagonals', startSec: 78,
     novelty: { kind: 'origin', origin: 'corner_diagonal' }, origins: CD,
     fruitRate: [2.2, 2.5], waveSize: [3, 4], speed: [1.0, 1.0], apexBand: [0.19, 0.34],
     bombShare: [0.1, 0.1], bombClearance: 1, doubleWaveChance: [0.15, 0.2], maxOnScreen: 8, allowBombSplit: false,
   },
   {
-    index: 5, name: 'Muro 1', startSec: 110,
+    index: 5, name: 'Wall 1', startSec: 110,
     novelty: { kind: 'mechanic', mechanic: 'double_waves' }, origins: CD,
     fruitRate: [2.9, 3.4], waveSize: [3, 6], speed: [1.04, 1.04], apexBand: [0.18, 0.36],
     bombShare: [0.14, 0.14], bombClearance: 1, doubleWaveChance: [0.55, 0.55], maxOnScreen: 12, allowBombSplit: true,
   },
   {
-    index: 6, name: 'Accelerazione', startSec: 142,
+    index: 6, name: 'Acceleration', startSec: 142,
     novelty: { kind: 'mechanic', mechanic: 'speed' }, origins: CD,
     fruitRate: [3.0, 3.2], waveSize: [3, 5], speed: [1.04, 1.12], apexBand: [0.17, 0.4],
     bombShare: [0.14, 0.14], bombClearance: 1, doubleWaveChance: [0.35, 0.35], maxOnScreen: 10, allowBombSplit: true,
   },
   {
-    index: 7, name: 'Incrocio', startSec: 175,
+    index: 7, name: 'Crossfire', startSec: 175,
     novelty: { kind: 'origin', origin: 'cross' }, origins: CR,
     fruitRate: [3.2, 3.5], waveSize: [4, 6], speed: [1.13, 1.13], apexBand: [0.16, 0.42],
     bombShare: [0.18, 0.18], bombClearance: 1, doubleWaveChance: [0.4, 0.4], maxOnScreen: 11, allowBombSplit: true,
   },
   {
-    index: 8, name: 'Pressione', startSec: 208,
+    index: 8, name: 'Pressure', startSec: 208,
     novelty: { kind: 'mechanic', mechanic: 'pressure' }, origins: CR,
     fruitRate: [3.5, 3.8], waveSize: [4, 6], speed: [1.15, 1.15], apexBand: [0.15, 0.44],
     bombShare: [0.18, 0.18], bombClearance: 1, doubleWaveChance: [0.55, 0.55], maxOnScreen: 12, allowBombSplit: true,
   },
   {
-    index: 9, name: 'Precisione', startSec: 242,
+    index: 9, name: 'Precision', startSec: 242,
     novelty: { kind: 'origin', origin: 'top_drop' }, origins: TD,
     fruitRate: [3.6, 3.9], waveSize: [4, 6], speed: [1.17, 1.17], apexBand: [0.14, 0.46],
     bombShare: [0.2, 0.2], bombClearance: 0.85, doubleWaveChance: [0.5, 0.5], maxOnScreen: 12, allowBombSplit: true,
   },
   {
-    index: 10, name: 'Muro 2', startSec: 275,
+    index: 10, name: 'Wall 2', startSec: 275,
     novelty: { kind: 'mechanic', mechanic: 'everything' }, origins: TD,
     fruitRate: [4.0, 4.5], waveSize: [5, 7], speed: [1.22, 1.22], apexBand: [0.14, 0.46],
     bombShare: [0.2, 0.2], bombClearance: 0.85, doubleWaveChance: [0.65, 0.65], maxOnScreen: 14, allowBombSplit: true,
   },
   {
-    index: 11, name: 'Abisso', startSec: 310,
+    index: 11, name: 'Abyss', startSec: 310,
     novelty: { kind: 'mechanic', mechanic: 'everything' }, origins: TD,
     fruitRate: [4.5, 4.5], waveSize: [5, 8], speed: [1.22, 1.22], apexBand: [0.14, 0.46],
     bombShare: [0.22, 0.22], bombClearance: 0.85, doubleWaveChance: [0.7, 0.7], maxOnScreen: 16, allowBombSplit: true,
   },
 ];
 
-const WALL_NAMES = new Set(['Muro 1', 'Muro 2']);
+const WALL_NAMES = new Set(['Wall 1', 'Wall 2']);
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 

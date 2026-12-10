@@ -122,12 +122,12 @@ test('stage banner fires once per stage and yields to a geode banner already sho
     let prev = '';
     run(engine, nowMs, 30, (scene) => {
       const h = scene.banner ? `${scene.banner.headline}|${scene.banner.detail}` : '';
-      if (h === 'TAPPA 2|AMPIEZZA' && prev !== h) stage2Shows++;
+      if (h === 'STAGE 2|EXPANSE' && prev !== h) stage2Shows++;
       prev = h;
     });
     assert.equal(stage2Shows, 1);
     assert.equal(engine.getHudSnapshot().stageIndex, 2);
-    assert.equal(engine.getHudSnapshot().stageName, 'Ampiezza');
+    assert.equal(engine.getHudSnapshot().stageName, 'Expanse');
   });
   withMockStorage(() => {
     const { engine, nowMs } = newClassic();
@@ -135,7 +135,7 @@ test('stage banner fires once per stage and yields to a geode banner already sho
     internals(engine).banner = { headline: 'GEODE', detail: 'X', color: '#fff', life: 6, maxLife: 6 };
     let sawStage2 = false;
     run(engine, nowMs, 12, (scene) => {
-      if (scene.banner?.headline === 'TAPPA 2') sawStage2 = true;
+      if (scene.banner?.headline === 'STAGE 2') sawStage2 = true;
     });
     assert.equal(sawStage2, false, 'stage banner must not replace or follow a geode banner');
   });

@@ -43,7 +43,7 @@ export interface FruitSpec {
 export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
   watermelon: {
     kind: 'watermelon',
-    label: 'Anguria',
+    label: 'Watermelon',
     baseRadius: 0.072,
     crystalPrimary: '#34f599',
     crystalCore: '#ff2e58',
@@ -69,7 +69,7 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
   },
   orange: {
     kind: 'orange',
-    label: 'Arancia',
+    label: 'Orange',
     baseRadius: 0.06,
     crystalPrimary: '#fb923c',
     crystalCore: '#fdba74',
@@ -82,7 +82,7 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
   },
   pomegranate: {
     kind: 'pomegranate',
-    label: 'Melograno',
+    label: 'Pomegranate',
     baseRadius: 0.064,
     crystalPrimary: '#f43f5e',
     crystalCore: '#ff4d8d',
@@ -95,7 +95,7 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
   },
   strawberry: {
     kind: 'strawberry',
-    label: 'Fragola',
+    label: 'Strawberry',
     baseRadius: 0.053,
     crystalPrimary: '#ff1e4d',
     crystalCore: '#ff85a1',
@@ -108,7 +108,7 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
   },
   pineapple: {
     kind: 'pineapple',
-    label: 'Ananas',
+    label: 'Pineapple',
     baseRadius: 0.07,
     crystalPrimary: '#eab308',
     crystalCore: '#fef08a',
@@ -121,7 +121,7 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
   },
   grapes: {
     kind: 'grapes',
-    label: 'Uva',
+    label: 'Grapes',
     baseRadius: 0.064,
     crystalPrimary: '#9333ea',
     crystalCore: '#d8b4fe',
@@ -147,7 +147,7 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
   },
   pear: {
     kind: 'pear',
-    label: 'Pera',
+    label: 'Pear',
     baseRadius: 0.061,
     crystalPrimary: '#a3e635',
     crystalCore: '#ecfccb',
@@ -160,7 +160,7 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
   },
   dragonfruit: {
     kind: 'dragonfruit',
-    label: 'Pitaya',
+    label: 'Dragonfruit',
     baseRadius: 0.066,
     crystalPrimary: '#ec4899',
     crystalCore: '#f8fafc',
@@ -173,7 +173,7 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
   },
   plum: {
     kind: 'plum',
-    label: 'Prugna',
+    label: 'Plum',
     baseRadius: 0.057,
     crystalPrimary: '#3b82f6',
     crystalCore: '#93c5fd',
@@ -186,7 +186,7 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
   },
   lemon: {
     kind: 'lemon',
-    label: 'Limone',
+    label: 'Lemon',
     baseRadius: 0.055,
     crystalPrimary: '#fde047',
     crystalCore: '#fef9c3',
@@ -199,7 +199,7 @@ export const FRUIT_SPECS: Record<FruitKind, FruitSpec> = {
   },
   bomb: {
     kind: 'bomb',
-    label: 'Bomba',
+    label: 'Bomb',
     baseRadius: 0.056,
     crystalPrimary: '#ef4444',
     crystalCore: '#ff2200',
@@ -250,10 +250,10 @@ export interface GeodeColorTheme {
 }
 
 export const GEODE_FRENZY_THEMES: readonly GeodeColorTheme[] = [
-  { id: 'ruby', label: 'Rubino Cremisi', primary: '#ff2a6d', core: '#ff7aa8', hex3d: 0xff2a6d, core3d: 0xff6b9d },
-  { id: 'amethyst', label: 'Ametista Imperiale', primary: '#b967ff', core: '#e5b8ff', hex3d: 0xb967ff, core3d: 0xdca8ff },
-  { id: 'sapphire', label: 'Zaffiro Astrale', primary: '#38bdf8', core: '#bae6fd', hex3d: 0x38bdf8, core3d: 0x7dd3fc },
-  { id: 'topaz', label: 'Topazio Solare', primary: '#fbbf24', core: '#fef08a', hex3d: 0xfbbf24, core3d: 0xfde047 },
+  { id: 'ruby', label: 'Crimson Ruby', primary: '#ff2a6d', core: '#ff7aa8', hex3d: 0xff2a6d, core3d: 0xff6b9d },
+  { id: 'amethyst', label: 'Imperial Amethyst', primary: '#b967ff', core: '#e5b8ff', hex3d: 0xb967ff, core3d: 0xdca8ff },
+  { id: 'sapphire', label: 'Astral Sapphire', primary: '#38bdf8', core: '#bae6fd', hex3d: 0x38bdf8, core3d: 0x7dd3fc },
+  { id: 'topaz', label: 'Solar Topaz', primary: '#fbbf24', core: '#fef08a', hex3d: 0xfbbf24, core3d: 0xfde047 },
 ];
 
 export interface RelicPowerSpec {
@@ -269,8 +269,8 @@ export interface RelicPowerSpec {
 export const RELIC_POWER_SPECS: Record<RelicPowerKind, RelicPowerSpec> = {
   slow_mo: {
     kind: 'slow_mo',
-    label: 'Crono-Stasi',
-    hudLabel: 'CRONO-STASI',
+    label: 'Chrono-Stasis',
+    hudLabel: 'CHRONO-STASIS',
     color: '#38bdf8',
     hex3d: 0x38bdf8,
     durationSec: 7,
@@ -278,8 +278,8 @@ export const RELIC_POWER_SPECS: Record<RelicPowerKind, RelicPowerSpec> = {
   },
   frenzy: {
     kind: 'frenzy',
-    label: 'Frenesia',
-    hudLabel: 'FRENESIA',
+    label: 'Frenzy',
+    hudLabel: 'FRENZY',
     color: '#fbbf24',
     hex3d: 0xfbbf24,
     durationSec: 8,
@@ -287,8 +287,8 @@ export const RELIC_POWER_SPECS: Record<RelicPowerKind, RelicPowerSpec> = {
   },
   double_points: {
     kind: 'double_points',
-    label: 'Risonanza ×2',
-    hudLabel: 'PUNTI ×2',
+    label: 'Resonance ×2',
+    hudLabel: '2× POINTS',
     color: '#e879f9',
     hex3d: 0xe879f9,
     durationSec: 9,
@@ -296,8 +296,8 @@ export const RELIC_POWER_SPECS: Record<RelicPowerKind, RelicPowerSpec> = {
   },
   reset_lives: {
     kind: 'reset_lives',
-    label: 'Rinascita Prisma',
-    hudLabel: 'VITE RESET',
+    label: 'Prism Rebirth',
+    hudLabel: 'LIVES RESET',
     color: '#2fe0a0',
     hex3d: 0x2fe0a0,
     durationSec: 0,
@@ -305,8 +305,8 @@ export const RELIC_POWER_SPECS: Record<RelicPowerKind, RelicPowerSpec> = {
   },
   time_bonus: {
     kind: 'time_bonus',
-    label: 'Dilatazione +8s',
-    hudLabel: '+8s TEMPO',
+    label: 'Time Dilation +8s',
+    hudLabel: '+8s TIME',
     color: '#2dd4bf',
     hex3d: 0x2dd4bf,
     durationSec: 0,
@@ -314,8 +314,8 @@ export const RELIC_POWER_SPECS: Record<RelicPowerKind, RelicPowerSpec> = {
   },
   wide_blade: {
     kind: 'wide_blade',
-    label: 'Lama Prismatica',
-    hudLabel: 'LAMA AMPIA',
+    label: 'Prismatic Blade',
+    hudLabel: 'WIDE BLADE',
     color: '#7dd3fc',
     hex3d: 0x7dd3fc,
     durationSec: 8,
@@ -323,8 +323,8 @@ export const RELIC_POWER_SPECS: Record<RelicPowerKind, RelicPowerSpec> = {
   },
   combo_extend: {
     kind: 'combo_extend',
-    label: 'Catena Cristallina',
-    hudLabel: 'CATENA COMBO',
+    label: 'Crystal Chain',
+    hudLabel: 'COMBO CHAIN',
     color: '#fb7185',
     hex3d: 0xfb7185,
     durationSec: 9,

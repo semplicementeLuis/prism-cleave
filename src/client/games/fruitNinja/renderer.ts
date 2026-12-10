@@ -765,7 +765,7 @@ export class FruitNinjaRenderer {
     const s = this.uiScale(width, height);
 
     if (hud.phase === 'menu') {
-      this.drawFooterHint(ctx, scene, 'Taglia un cristallo per iniziare', FOOTER_MAX_W);
+      this.drawFooterHint(ctx, scene, 'Slice a crystal to start', FOOTER_MAX_W);
       const t = scene.nowMs * 0.001;
       const ctrl = scene.controller;
       const hasPtr = ctrl.connected || ctrl.source === 'mouse';
@@ -786,9 +786,9 @@ export class FruitNinjaRenderer {
       drawTrackedText(ctx, 'SENSOR LAB', width * 0.5, 64 * s, 5 * s);
       ctx.font = `700 ${labInfoPx(s)}px ${FONT_UI}`;
       ctx.fillStyle = rgba(KEY_LIGHT, 0.78);
-      drawTrackedText(ctx, `BERSAGLI COLPITI  ${hud.labHits}`, width * 0.5, 98 * s, 3 * s);
+      drawTrackedText(ctx, `TARGETS HIT  ${hud.labHits}`, width * 0.5, 98 * s, 3 * s);
       ctx.restore();
-      this.drawFooterHint(ctx, scene, 'Rombo bianco: filtro 1€  ·  Rombo rosa: sensore grezzo  ·  Taglia la gemma per calibrare', labHintMaxW(width));
+      this.drawFooterHint(ctx, scene, 'White gem: 1€ filter  ·  Pink gem: raw sensor  ·  Slice the gem to calibrate', labHintMaxW(width));
       const t = scene.nowMs * 0.001;
       const ctrl = scene.controller;
       const hasPtr = ctrl.connected || ctrl.source === 'mouse';
@@ -891,7 +891,7 @@ export class FruitNinjaRenderer {
       const badgeY = Math.min(height - 40 * s, focus.y + ringR + 24 * s);
       ctx.font = `700 ${Math.round(13 * s)}px ${FONT_UI}`;
       ctx.fillStyle = shadeHex(focus.color, 0.45);
-      drawTrackedText(ctx, `+${focus.swarmCount} FRUTTI`, focus.x, badgeY, 1.4 * s);
+      drawTrackedText(ctx, `+${focus.swarmCount} FRUITS`, focus.x, badgeY, 1.4 * s);
     }
 
     ctx.restore();

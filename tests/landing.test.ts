@@ -32,12 +32,12 @@ test('landingQrState: unreachable when the socket is down after the grace time, 
 });
 
 test('landing status line and plate message per state', () => {
-  assert.deepEqual(landingStatus('ready', false), { text: 'In attesa dell’iPhone…', gem: 'pulse' });
+  assert.deepEqual(landingStatus('ready', false), { text: 'Waiting for iPhone…', gem: 'pulse' });
   assert.equal(landingStatus('ready', true).gem, 'lit');
   assert.equal(landingStatus('unreachable', false).gem, 'off');
   assert.equal(landingStatus('connecting', false).gem, 'off');
   assert.equal(landingPlateMessage('ready'), null);
-  assert.equal(landingPlateMessage('unreachable'), 'Server non raggiungibile');
+  assert.equal(landingPlateMessage('unreachable'), 'Server unreachable');
   assert.equal(typeof landingPlateMessage('connecting'), 'string');
 });
 

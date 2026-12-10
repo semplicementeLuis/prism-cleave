@@ -18,27 +18,27 @@ export const CONTROL_SLIDERS = {
   beta: { min: 0, max: 24, step: 0.5 },
 } as const satisfies Record<string, SliderRange>;
 
-/** "Ampiezza del gesto" (halfFovXDeg): how wide a wrist sweep crosses the screen, as the whole arc. */
+/** "Gesture width" (halfFovXDeg): how wide a wrist sweep crosses the screen, as the whole arc. */
 export function gestureWidthLabel(halfFovXDeg: number): string {
-  const word = halfFovXDeg <= 22 ? 'Corto' : halfFovXDeg <= 34 ? 'Medio' : 'Ampio';
+  const word = halfFovXDeg <= 22 ? 'Short' : halfFovXDeg <= 34 ? 'Medium' : 'Wide';
   return `${word} · ${Math.round(halfFovXDeg * 2)}°`;
 }
 
-/** "Stabilità" (1€ minCutoff): a low cutoff holds a still cursor steady, a high one follows sooner. */
+/** "Stability" (1€ minCutoff): a low cutoff holds a still cursor steady, a high one follows sooner. */
 export function stabilityLabel(minCutoff: number): string {
-  if (minCutoff < 0.8) return 'Molto stabile';
-  if (minCutoff < 1.3) return 'Stabile';
-  if (minCutoff < 2.2) return 'Bilanciata';
-  if (minCutoff < 3.4) return 'Reattiva';
-  return 'Molto reattiva';
+  if (minCutoff < 0.8) return 'Very steady';
+  if (minCutoff < 1.3) return 'Steady';
+  if (minCutoff < 2.2) return 'Balanced';
+  if (minCutoff < 3.4) return 'Responsive';
+  return 'Very responsive';
 }
 
-/** "Forza del taglio" (slashSpeedThreshold): how firm a swing must be to count as a cut. */
+/** "Slash strength" (slashSpeedThreshold): how firm a swing must be to count as a cut. */
 export function slashStrengthLabel(threshold: number): string {
-  if (threshold < 0.9) return 'Leggera';
-  if (threshold < 1.6) return 'Media';
-  if (threshold < 2.4) return 'Decisa';
-  return 'Molto decisa';
+  if (threshold < 0.9) return 'Light';
+  if (threshold < 1.6) return 'Medium';
+  if (threshold < 2.4) return 'Firm';
+  return 'Very firm';
 }
 
 /** Lit share of a slider groove, 0..100. */
@@ -49,8 +49,8 @@ export function rangeFillPct(value: number, r: SliderRange): number {
 
 /** The one-line connection status at the top of the drawer; `lit` lights the status gem. */
 export function connectionSummary(t: { controllerConnected: boolean; rttMs: number; mouseMode: boolean }): { lit: boolean; text: string } {
-  if (t.controllerConnected) return { lit: true, text: `iPhone connesso · ${Math.round(t.rttMs)} ms` };
-  return { lit: false, text: t.mouseMode ? 'Mouse' : 'Nessun controller' };
+  if (t.controllerConnected) return { lit: true, text: `iPhone connected · ${Math.round(t.rttMs)} ms` };
+  return { lit: false, text: t.mouseMode ? 'Mouse' : 'No controller' };
 }
 
 export const ADVANCED_STORAGE_KEY = 'prism_cleave_settings_advanced';

@@ -17,7 +17,7 @@ const FADE_SEC = 0.2;
 // same rock family as the gear pebble, its own silhouette
 const SPEC: RockSpec = { vw: VW, vh: VH, thickness: 9, outline: { cx: 45, cy: 36, w: 76, h: 56, seed: 47, jag: 0.08, points: 22 } };
 
-export const MOUSE_LABEL_TEXT = 'MODALITÀ MOUSE';
+export const MOUSE_LABEL_TEXT = 'MOUSE MODE';
 /** Label size in CSS px: ≥ 14 px at every size (information text). */
 export const MOUSE_LABEL_PX = 14;
 /** Widest the label is ever drawn (scaled down if a font renders wider); the layout reserves it. */

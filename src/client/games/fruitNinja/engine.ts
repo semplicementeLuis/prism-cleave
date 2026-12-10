@@ -296,7 +296,7 @@ export class FruitNinjaEngine {
       x: this.width * 0.5,
       y: this.height * 0.5 - 38,
       vy: -28,
-      text: 'CENTRATO',
+      text: 'CENTERED',
       color: '#7dd3fc',
       size: 24,
       life: 0.7,
@@ -460,9 +460,9 @@ export class FruitNinjaEngine {
       {
         kind: 'watermelon',
         action: 'start_classic',
-        title: 'CLASSICA',
-        subtitle: '3 vite · Evita bombe',
-        badge: this.bestClassic > 0 ? `RECORD ${this.bestClassic}` : 'ARCADE',
+        title: 'CLASSIC',
+        subtitle: '3 lives · Avoid bombs',
+        badge: this.bestClassic > 0 ? `BEST ${this.bestClassic}` : 'ARCADE',
         color: '#34d399',
         rotY: 0.3,
         vrY: 0.85,
@@ -471,8 +471,8 @@ export class FruitNinjaEngine {
         kind: 'orange',
         action: 'start_zen',
         title: 'ZEN 60s',
-        subtitle: '60s · Senza bombe',
-        badge: this.bestZen > 0 ? `RECORD ${this.bestZen}` : 'RELAX',
+        subtitle: '60s · No bombs',
+        badge: this.bestZen > 0 ? `BEST ${this.bestZen}` : 'RELAX',
         color: '#fb923c',
         rotY: 1.1,
         vrY: -0.92,
@@ -481,8 +481,8 @@ export class FruitNinjaEngine {
         kind: 'pomegranate',
         action: 'open_lab',
         title: 'SENSOR LAB',
-        subtitle: 'Bersagli · Taratura',
-        badge: 'ALLENAMENTO',
+        subtitle: 'Targets · Calibration',
+        badge: 'PRACTICE',
         color: '#fb7185',
         secondary: true,
         rotY: 2.0,
@@ -552,9 +552,9 @@ export class FruitNinjaEngine {
       {
         kind: 'watermelon',
         action: 'retry',
-        title: 'RIGIOCA',
-        subtitle: isClassic ? 'Modalità Classica' : 'Modalità Zen',
-        badge: 'NUOVA RUN',
+        title: 'PLAY AGAIN',
+        subtitle: isClassic ? 'Classic Mode' : 'Zen Mode',
+        badge: 'NEW RUN',
         color: '#34d399',
         vrY: 1.0,
       },
@@ -562,7 +562,7 @@ export class FruitNinjaEngine {
         kind: 'banana',
         action: 'back_menu',
         title: 'MENU',
-        subtitle: 'Cambia modalità',
+        subtitle: 'Change mode',
         badge: 'HOME',
         color: '#facc15',
         secondary: true,
@@ -607,8 +607,8 @@ export class FruitNinjaEngine {
       {
         kind: 'watermelon',
         action: 'resume',
-        title: 'RIPRENDI',
-        subtitle: 'Continua partita',
+        title: 'RESUME',
+        subtitle: 'Continue game',
         badge: 'PLAY',
         color: '#34d399',
         vrY: 0.95,
@@ -617,7 +617,7 @@ export class FruitNinjaEngine {
         kind: 'banana',
         action: 'back_menu',
         title: 'MENU',
-        subtitle: 'Abbandona partita',
+        subtitle: 'Quit game',
         badge: 'HOME',
         color: '#facc15',
         secondary: true,
@@ -704,7 +704,7 @@ export class FruitNinjaEngine {
       this.stageIndex = plan.stageIndex;
       this.stageName = plan.stageName;
       if (!this.banner && !this.focusState) {
-        this.showBonusBanner(`TAPPA ${plan.stageIndex}`, plan.stageName.toUpperCase(), STAGE_BANNER_COLOR, 1.2);
+        this.showBonusBanner(`STAGE ${plan.stageIndex}`, plan.stageName.toUpperCase(), STAGE_BANNER_COLOR, 1.2);
       }
       this.emitHud();
     }
@@ -991,11 +991,11 @@ export class FruitNinjaEngine {
     if (power === 'reset_lives') {
       this.lives = this.maxLives;
       this.events.push({ type: 'livesRestored', lives: this.lives });
-      this.showBonusBanner('3 VITE!', 'RINASCITA PRISMA', spec.color);
+      this.showBonusBanner('3 LIVES!', 'PRISM REBIRTH', spec.color);
       this.emitHud();
     } else if (power === 'time_bonus') {
       this.timeLeftSec = Math.min(99, this.timeLeftSec + 8);
-      this.showBonusBanner('+8 SECONDI', 'DILATAZIONE ZEN', spec.color);
+      this.showBonusBanner('+8 SECONDS', 'ZEN DILATION', spec.color);
       this.emitHud();
     } else {
       this.activePower = {
@@ -1031,13 +1031,13 @@ export class FruitNinjaEngine {
         this.waveTimerSec = Math.min(this.waveTimerSec, 0.25);
       }
       const bannerMap: Record<RelicPowerKind, { headline: string; detail: string }> = {
-        slow_mo: { headline: 'RALLENTATO', detail: `CRONO-STASI · ${spec.durationSec}s` },
-        frenzy: { headline: 'DOPPIA FRUTTA', detail: `FRENESIA · ZERO BOMBE · ${spec.durationSec}s` },
-        double_points: { headline: 'PUNTI ×2', detail: `RISONANZA PRISMATICA · ${spec.durationSec}s` },
-        wide_blade: { headline: 'LAMA AMPIA', detail: `TAGLIO POTENZIATO · ${spec.durationSec}s` },
-        combo_extend: { headline: 'COMBO ×2+', detail: `CATENA CRISTALLINA · ${spec.durationSec}s` },
-        reset_lives: { headline: '3 VITE!', detail: 'RINASCITA PRISMA' },
-        time_bonus: { headline: '+8 SECONDI', detail: 'DILATAZIONE ZEN' },
+        slow_mo: { headline: 'SLOW-MO', detail: `CHRONO-STASIS · ${spec.durationSec}s` },
+        frenzy: { headline: 'DOUBLE FRUIT', detail: `FRENZY · NO BOMBS · ${spec.durationSec}s` },
+        double_points: { headline: '2× POINTS', detail: `PRISM RESONANCE · ${spec.durationSec}s` },
+        wide_blade: { headline: 'WIDE BLADE', detail: `BOOSTED SLASH · ${spec.durationSec}s` },
+        combo_extend: { headline: '2×+ COMBO', detail: `CRYSTAL CHAIN · ${spec.durationSec}s` },
+        reset_lives: { headline: '3 LIVES!', detail: 'PRISM REBIRTH' },
+        time_bonus: { headline: '+8 SECONDS', detail: 'ZEN DILATION' },
       };
       const copy = bannerMap[power];
       this.showBonusBanner(copy.headline, copy.detail, spec.color);
@@ -1169,7 +1169,7 @@ export class FruitNinjaEngine {
       this.score += bonus;
       this.events.push({ type: 'slice', x: g.x, y: g.y, color: g.color, points: bonus });
       this.emitHud();
-      this.showBonusBanner(`+${bonus} PUNTI`, `GEOIDE FURIA · ${focus.hits} TAGLI`, g.color);
+      this.showBonusBanner(`+${bonus} POINTS`, `FURY GEODE · ${focus.hits} HITS`, g.color);
       this.resumeSlowMoSec = 0.25;
       this.waveTimerSec = 0.85;
       return;
@@ -1233,7 +1233,7 @@ export class FruitNinjaEngine {
       });
     }
 
-    this.showBonusBanner(`+${count} FRUTTI`, 'SCIAME BONUS · TAGLIALI AL VOLO', g.color);
+    this.showBonusBanner(`+${count} FRUITS`, 'BONUS SWARM · SLICE THEM ALL', g.color);
     this.waveTimerSec = Math.max(2.0, initialDelay + count * stepDelay + 0.9);
   }
 
@@ -1486,7 +1486,7 @@ export class FruitNinjaEngine {
         y: clamp(this.comboCenterY - 24, 110, this.height - 110),
         vy: -48,
         text: `${bonus}x COMBO!`,
-        subtext: `+${bonus} PUNTI`,
+        subtext: `+${bonus} POINTS`,
         color: '#67e8f9',
         size: 38,
         life: 1.05,

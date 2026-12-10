@@ -20,35 +20,35 @@ test('slider ranges are exactly the pre-restyle ones (relabel only)', () => {
   assert.deepEqual(CONTROL_SLIDERS.beta, { min: 0, max: 24, step: 0.5 });
 });
 
-test('Ampiezza del gesto: words + the whole arc in degrees (never a raw half-FOV)', () => {
-  assert.equal(gestureWidthLabel(14), 'Corto · 28°');
-  assert.equal(gestureWidthLabel(22), 'Corto · 44°');
-  assert.equal(gestureWidthLabel(DEFAULT_TUNING.halfFovXDeg), 'Medio · 56°');
-  assert.equal(gestureWidthLabel(34), 'Medio · 68°');
-  assert.equal(gestureWidthLabel(35), 'Ampio · 70°');
-  assert.equal(gestureWidthLabel(48), 'Ampio · 96°');
-  assert.equal(gestureWidthLabel(27.6), 'Medio · 55°');
+test('Gesture width: words + the whole arc in degrees (never a raw half-FOV)', () => {
+  assert.equal(gestureWidthLabel(14), 'Short · 28°');
+  assert.equal(gestureWidthLabel(22), 'Short · 44°');
+  assert.equal(gestureWidthLabel(DEFAULT_TUNING.halfFovXDeg), 'Medium · 56°');
+  assert.equal(gestureWidthLabel(34), 'Medium · 68°');
+  assert.equal(gestureWidthLabel(35), 'Wide · 70°');
+  assert.equal(gestureWidthLabel(48), 'Wide · 96°');
+  assert.equal(gestureWidthLabel(27.6), 'Medium · 55°');
 });
 
-test('Stabilità: words, no Hz; lower cutoff = steadier', () => {
-  assert.equal(stabilityLabel(0.3), 'Molto stabile');
-  assert.equal(stabilityLabel(0.7), 'Molto stabile');
-  assert.equal(stabilityLabel(0.8), 'Stabile');
-  assert.equal(stabilityLabel(DEFAULT_TUNING.minCutoff), 'Bilanciata');
-  assert.equal(stabilityLabel(2.2), 'Reattiva');
-  assert.equal(stabilityLabel(3.4), 'Molto reattiva');
-  assert.equal(stabilityLabel(5), 'Molto reattiva');
+test('Stability: words, no Hz; lower cutoff = steadier', () => {
+  assert.equal(stabilityLabel(0.3), 'Very steady');
+  assert.equal(stabilityLabel(0.7), 'Very steady');
+  assert.equal(stabilityLabel(0.8), 'Steady');
+  assert.equal(stabilityLabel(DEFAULT_TUNING.minCutoff), 'Balanced');
+  assert.equal(stabilityLabel(2.2), 'Responsive');
+  assert.equal(stabilityLabel(3.4), 'Very responsive');
+  assert.equal(stabilityLabel(5), 'Very responsive');
   for (let v = 0.3; v <= 5; v += 0.1) assert.doesNotMatch(stabilityLabel(v), /Hz|\d/);
 });
 
-test('Forza del taglio: words; a higher threshold needs a firmer swing', () => {
-  assert.equal(slashStrengthLabel(0.5), 'Leggera');
-  assert.equal(slashStrengthLabel(0.85), 'Leggera');
-  assert.equal(slashStrengthLabel(0.9), 'Media');
-  assert.equal(slashStrengthLabel(DEFAULT_TUNING.slashSpeedThreshold), 'Media');
-  assert.equal(slashStrengthLabel(1.6), 'Decisa');
-  assert.equal(slashStrengthLabel(2.4), 'Molto decisa');
-  assert.equal(slashStrengthLabel(3.2), 'Molto decisa');
+test('Slash strength: words; a higher threshold needs a firmer swing', () => {
+  assert.equal(slashStrengthLabel(0.5), 'Light');
+  assert.equal(slashStrengthLabel(0.85), 'Light');
+  assert.equal(slashStrengthLabel(0.9), 'Medium');
+  assert.equal(slashStrengthLabel(DEFAULT_TUNING.slashSpeedThreshold), 'Medium');
+  assert.equal(slashStrengthLabel(1.6), 'Firm');
+  assert.equal(slashStrengthLabel(2.4), 'Very firm');
+  assert.equal(slashStrengthLabel(3.2), 'Very firm');
 });
 
 test('rangeFillPct maps a slider value to the lit part of the groove', () => {
@@ -60,10 +60,10 @@ test('rangeFillPct maps a slider value to the lit part of the groove', () => {
 });
 
 test('connection line: iPhone with RTT, mouse, or waiting', () => {
-  assert.deepEqual(connectionSummary({ controllerConnected: true, rttMs: 23, mouseMode: false }), { lit: true, text: 'iPhone connesso · 23 ms' });
-  assert.deepEqual(connectionSummary({ controllerConnected: true, rttMs: 22.6, mouseMode: true }), { lit: true, text: 'iPhone connesso · 23 ms' });
+  assert.deepEqual(connectionSummary({ controllerConnected: true, rttMs: 23, mouseMode: false }), { lit: true, text: 'iPhone connected · 23 ms' });
+  assert.deepEqual(connectionSummary({ controllerConnected: true, rttMs: 22.6, mouseMode: true }), { lit: true, text: 'iPhone connected · 23 ms' });
   assert.deepEqual(connectionSummary({ controllerConnected: false, rttMs: 0, mouseMode: true }), { lit: false, text: 'Mouse' });
-  assert.deepEqual(connectionSummary({ controllerConnected: false, rttMs: 0, mouseMode: false }), { lit: false, text: 'Nessun controller' });
+  assert.deepEqual(connectionSummary({ controllerConnected: false, rttMs: 0, mouseMode: false }), { lit: false, text: 'No controller' });
 });
 
 function memoryStorage(init: Record<string, string> = {}): Pick<Storage, 'getItem' | 'setItem'> & { data: Record<string, string> } {
@@ -71,7 +71,7 @@ function memoryStorage(init: Record<string, string> = {}): Pick<Storage, 'getIte
   return { data, getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => { data[k] = String(v); } };
 }
 
-test('Avanzate is closed by default and remembers its state', () => {
+test('Advanced is closed by default and remembers its state', () => {
   assert.equal(readAdvancedOpen(memoryStorage()), false);
   assert.equal(readAdvancedOpen(null), false);
   const s = memoryStorage();

@@ -9,7 +9,7 @@ export async function fetchClassicLeaderboard(limit = 50): Promise<LeaderboardRe
     cache: 'no-store',
   });
   if (!res.ok) {
-    throw new Error('Impossibile caricare la classifica');
+    throw new Error('Unable to load leaderboard');
   }
   return (await res.json()) as LeaderboardResponse;
 }
@@ -24,7 +24,7 @@ export async function submitClassicRecord(
   });
   const data = (await res.json().catch(() => ({}))) as LeaderboardSubmitResponse & { error?: string };
   if (!res.ok) {
-    throw new Error(data.error ?? 'Errore nel salvataggio del record');
+    throw new Error(data.error ?? 'Error saving score');
   }
   return data;
 }

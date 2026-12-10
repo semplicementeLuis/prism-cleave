@@ -8,6 +8,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { LeaderboardSubmitRequest } from '../shared/leaderboard.js';
 import type { SignalMessage } from '../shared/protocol.js';
 import { LeaderboardStore } from './leaderboardStore.js';
+import { injectAbsoluteSocialUrls, resolvePublicOrigin } from './socialMeta.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,7 +24,7 @@ const DATA_DIR = process.env.DATA_DIR ?? path.join(PROJECT_ROOT, 'data');
 const TUNNEL_URL_FILE = process.env.TUNNEL_URL_FILE ?? path.join(PROJECT_ROOT, '.tunnel-url');
 const classicLeaderboard = new LeaderboardStore(DATA_DIR, 'leaderboard-classic.json');
 
-const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.glb', '.gltf']);
+const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.glb', '.gltf', '.txt']);
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -31,6 +32,7 @@ const MIME_TYPES: Record<string, string> = {
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -122,7 +124,7 @@ function readJsonBody<T>(req: http.IncomingMessage, maxBytes = 4096): Promise<T>
     req.on('data', (chunk: Buffer) => {
       total += chunk.length;
       if (total > maxBytes) {
-        reject(new Error('Payload troppo grande'));
+        reject(new Error('Payload too large'));
         req.destroy();
         return;
       }
@@ -133,7 +135,7 @@ function readJsonBody<T>(req: http.IncomingMessage, maxBytes = 4096): Promise<T>
         const text = Buffer.concat(chunks).toString('utf8');
         resolve(JSON.parse(text) as T);
       } catch {
-        reject(new Error('JSON non valido'));
+        reject(new Error('Invalid JSON'));
       }
     });
     req.on('error', (err) => reject(err));
@@ -180,12 +182,12 @@ function handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse):
             return;
           }
           console.log(
-            `[gyro] Record Classica salvato: ${result.data.entry.name} -> ${result.data.entry.score} (#${result.data.rank})`,
+            `[gyro] Classic record saved: ${result.data.entry.name} -> ${result.data.entry.score} (#${result.data.rank})`,
           );
           sendJsonHttp(res, 201, result.data);
         })
         .catch((err: unknown) => {
-          const message = err instanceof Error ? err.message : 'Richiesta non valida';
+          const message = err instanceof Error ? err.message : 'Invalid request';
           sendJsonHttp(res, 400, { error: message });
         });
       return;
@@ -215,7 +217,7 @@ function handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse):
 
   if (!fs.existsSync(STATIC_DIR)) {
     res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Frontend non ancora compilato. Esegui: pnpm build');
+    res.end('Frontend not built yet. Run: pnpm build');
     return;
   }
 
@@ -228,23 +230,58 @@ function handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse):
     return;
   }
 
+  const indexHtmlPath = path.join(STATIC_DIR, 'index.html');
   if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    filePath = path.join(STATIC_DIR, 'index.html');
+    filePath = indexHtmlPath;
   }
 
   const ext = path.extname(filePath);
   const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
   const isAsset = normalized.startsWith('/assets/');
+  const isOgCard = normalized === '/og-card.jpg';
   const acceptEncoding = String(req.headers['accept-encoding'] ?? '');
   const useGzip = COMPRESSIBLE_EXTS.has(ext) && /\bgzip\b/i.test(acceptEncoding);
 
   const headers: Record<string, string> = {
     'Content-Type': contentType,
-    'Cache-Control': isAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'Cache-Control': isAsset
+      ? 'public, max-age=31536000, immutable'
+      : isOgCard
+        ? 'public, max-age=3600'
+        : 'no-cache',
   };
   if (useGzip) {
     headers['Content-Encoding'] = 'gzip';
     headers['Vary'] = 'Accept-Encoding';
+  }
+
+  if (filePath === indexHtmlPath) {
+    const forwardedHost = Array.isArray(req.headers['x-forwarded-host'])
+      ? req.headers['x-forwarded-host'][0]
+      : req.headers['x-forwarded-host'];
+    const origin = resolvePublicOrigin({
+      hostHeader: req.headers.host,
+      forwardedHostHeader: forwardedHost,
+      isBehindHttpsProxy,
+      publicHttpsUrl,
+      fallbackOrigin: `http://${LAN_IP}:${PORT}`,
+    });
+    const rawHtml = fs.readFileSync(filePath, 'utf8');
+    const html = injectAbsoluteSocialUrls(rawHtml, origin);
+    const body = useGzip ? zlib.gzipSync(Buffer.from(html, 'utf8'), { level: 6 }) : Buffer.from(html, 'utf8');
+    headers['Content-Length'] = String(body.length);
+    res.writeHead(200, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
+    return;
+  }
+
+  if (req.method === 'HEAD') {
+    if (!useGzip) {
+      headers['Content-Length'] = String(fs.statSync(filePath).size);
+    }
+    res.writeHead(200, headers);
+    res.end();
+    return;
   }
 
   res.writeHead(200, headers);
@@ -355,7 +392,7 @@ wss.on('connection', (ws, req) => {
         const roomId = msg.roomId?.trim().toUpperCase();
         const room = roomId ? rooms.get(roomId) : undefined;
         if (!room || !room.host || room.host.readyState !== WebSocket.OPEN) {
-          sendJson(ws, { type: 'error', message: `Stanza "${roomId ?? ''}" non trovata.` });
+          sendJson(ws, { type: 'error', message: `Room "${roomId ?? ''}" not found.` });
           return;
         }
         if (room.controller && room.controller !== ws) {
@@ -414,8 +451,8 @@ wss.on('close', () => clearInterval(heartbeat));
 
 server.listen(PORT, HOST, () => {
   const pub = readPublicHttpsUrl();
-  console.log(`[gyro] Server attivo su http://${LAN_IP}:${PORT} (bind ${HOST}:${PORT})`);
+  console.log(`[gyro] Server running on http://${LAN_IP}:${PORT} (bind ${HOST}:${PORT})`);
   if (pub) {
-    console.log(`[gyro] HTTPS pubblico (zero avvisi): ${pub}`);
+    console.log(`[gyro] Public HTTPS (no warnings): ${pub}`);
   }
 });

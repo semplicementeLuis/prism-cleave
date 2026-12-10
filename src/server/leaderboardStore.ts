@@ -81,12 +81,12 @@ export class LeaderboardStore {
   add(input: LeaderboardSubmitRequest): { ok: true; data: LeaderboardSubmitResponse } | { ok: false; error: string } {
     const name = sanitizePlayerName(input?.name);
     if (!name) {
-      return { ok: false, error: 'Inserisci un nome valido (1-18 caratteri).' };
+      return { ok: false, error: 'Please enter a valid name (1-18 characters).' };
     }
 
     const score = typeof input?.score === 'number' && Number.isFinite(input.score) ? Math.floor(input.score) : 0;
     if (score < 1 || score > 99999) {
-      return { ok: false, error: 'Il punteggio deve essere almeno 1.' };
+      return { ok: false, error: 'Score must be at least 1.' };
     }
 
     const fruitsSliced =

@@ -31,15 +31,15 @@ export interface LandingStatus {
 }
 
 export function landingStatus(state: LandingQrState, controllerConnected: boolean): LandingStatus {
-  if (controllerConnected) return { text: 'iPhone collegato', gem: 'lit' };
-  if (state === 'ready') return { text: 'In attesa dell’iPhone…', gem: 'pulse' };
-  if (state === 'unreachable') return { text: 'Nuovo tentativo in corso…', gem: 'off' };
-  return { text: 'Connessione al server…', gem: 'off' };
+  if (controllerConnected) return { text: 'iPhone connected', gem: 'lit' };
+  if (state === 'ready') return { text: 'Waiting for iPhone…', gem: 'pulse' };
+  if (state === 'unreachable') return { text: 'Retrying connection…', gem: 'off' };
+  return { text: 'Connecting to server…', gem: 'off' };
 }
 
 /** Engraved message on the quartz plate when there is no QR to show (null: show the QR). */
 export function landingPlateMessage(state: LandingQrState): string | null {
-  if (state === 'unreachable') return 'Server non raggiungibile';
-  if (state === 'connecting') return 'Preparazione del QR…';
+  if (state === 'unreachable') return 'Server unreachable';
+  if (state === 'connecting') return 'Preparing QR code…';
   return null;
 }

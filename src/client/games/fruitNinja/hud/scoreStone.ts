@@ -126,12 +126,12 @@ export class ScoreStone {
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.clearRect(0, 0, cw, ch);
         g.setTransform(scale, 0, 0, scale, 0, 0);
-        drawEngraved(g, 'PUNTI', 120, 33, { font: FONT_UI, size: LABEL, tracking: 4.5, lit: false });
+        drawEngraved(g, 'SCORE', 120, 33, { font: FONT_UI, size: LABEL, tracking: 4.5, lit: false });
         const num = String(this.score);
         g.font = `600 46px ${FONT_SERIF}`;
         const fit = Math.min(1, 204 / Math.max(1, measureTracked(g, num, 1.5)));
         drawEngraved(g, num, 120, 79, { font: FONT_SERIF, size: 46 * fit, tracking: 1.5 * fit, lit: true, glow: glowStep / 12 });
-        drawEngraved(g, `RECORD ${this.best}`, 120, 100, { font: FONT_UI, size: LABEL, tracking: 2, lit: false });
+        drawEngraved(g, `BEST ${this.best}`, 120, 100, { font: FONT_UI, size: LABEL, tracking: 2, lit: false });
       }
     }
     const p = this.body.pose(t, parX, parY, motion);

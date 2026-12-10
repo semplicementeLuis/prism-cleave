@@ -27,8 +27,8 @@ test('ladder: stage boundaries match the spec table', () => {
     starts,
   );
   assert.equal(stageAt(0).stage.index, 1);
-  assert.equal(stageAt(115).stage.name, 'Muro 1');
-  assert.equal(stageAt(280).stage.name, 'Muro 2');
+  assert.equal(stageAt(115).stage.name, 'Wall 1');
+  assert.equal(stageAt(280).stage.name, 'Wall 2');
   assert.equal(stageAt(400).stage.index, 11);
 });
 
@@ -50,7 +50,7 @@ test('ladder: arc is build (<0.55) -> peak (<0.80) -> breather', () => {
 });
 
 test('ladder: the two walls end with at least 5 s of breather', () => {
-  for (const name of ['Muro 1', 'Muro 2']) {
+  for (const name of ['Wall 1', 'Wall 2']) {
     const idx = STAGES.findIndex((s) => s.name === name);
     const end = STAGES[idx + 1].startSec;
     for (let t = end - 5; t < end; t += 0.25) {
@@ -67,7 +67,7 @@ test('ladder: every stage is harder than the previous — denser, or (right afte
     speed.push(meanOver(STAGES[i].startSec, STAGES[i + 1].startSec, (t) => stageAt(t).speed));
   }
   for (let i = 1; i < rate.length; i++) {
-    const afterWall = STAGES[i - 1].name.startsWith('Muro');
+    const afterWall = STAGES[i - 1].name.startsWith('Wall');
     if (afterWall) {
       // spec 5.3: the stage after a wall trades density for speed
       assert.ok(speed[i] > speed[i - 1], `stage ${i + 1} is not faster than the wall before it`);
