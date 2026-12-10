@@ -1961,6 +1961,13 @@ body,
   padding-top: 2px;
 }
 
+.sheet-note {
+  font-size: 12px;
+  color: rgba(223, 232, 255, 0.48);
+  line-height: 1.35;
+  margin: -6px 0 0;
+}
+
 /* short phones: shrink the crystal, keep the thumb zone */
 @media (max-height: 640px) {
   .ctl-crystal { width: 110px; height: 110px; }
@@ -2601,4 +2608,298 @@ body,
 .leaderboard-refresh-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* ================= RECENTER COACH (PC, on phone link) ================= */
+/* Sits under the cursor canvas (z 100) so the player's real reticle stays visible on top. */
+
+.coach-backdrop {
+  --geo-ink: #e6e1f2;
+  --geo-soft: rgba(204, 196, 228, 0.8);
+  --geo-faint: rgba(190, 184, 214, 0.55);
+  --geo-hair: rgba(223, 232, 255, 0.14);
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(80% 80% at 50% 45%, rgba(12, 9, 20, 0.55), rgba(5, 4, 9, 0.82));
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: coachIn 0.45s ease-out;
+}
+
+.coach-backdrop.is-done {
+  animation: coachOut 0.4s ease-in 1.1s forwards;
+}
+
+@keyframes coachIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes coachOut {
+  to { opacity: 0; }
+}
+
+.coach-panel {
+  width: min(760px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 26px 30px 22px;
+  border: 1px solid var(--geo-hair);
+  border-radius: 30px 24px 32px 22px / 24px 30px 22px 28px;
+  background:
+    radial-gradient(120% 70% at 50% 0%, rgba(123, 92, 255, 0.14), transparent 60%),
+    radial-gradient(140% 120% at 30% 10%, #1f1b27 0%, #131017 60%, #0c0a10 100%);
+  box-shadow:
+    inset 1px 1px 0 rgba(223, 232, 255, 0.12),
+    inset -1px -2px 0 rgba(4, 3, 8, 0.7),
+    0 30px 80px rgba(0, 0, 0, 0.6),
+    0 0 60px rgba(123, 92, 255, 0.12);
+  color: var(--geo-ink);
+  font-family: var(--font-stone-ui);
+  animation: coachRise 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes coachRise {
+  from { transform: translateY(18px) scale(0.98); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+.coach-eyebrow {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #8fe3ff;
+}
+
+.coach-title {
+  margin: 6px 0 4px;
+  font-family: var(--font-serif);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #f3efff;
+  text-shadow: 0 0 22px rgba(155, 124, 255, 0.4);
+}
+
+.coach-scene {
+  width: 100%;
+  height: auto;
+  max-height: 56vh;
+  margin: 6px 0 10px;
+  overflow: hidden;
+  /* the forearm dissolves into the panel instead of running into the captions */
+  -webkit-mask-image: linear-gradient(to bottom, #000 80%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 80%, transparent 100%);
+}
+
+.coach-locked {
+  font-family: var(--font-serif);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  fill: #e4d8ff;
+}
+
+/* three beats, lit in turn on the same loop as the scene */
+.coach-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.coach-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 10px;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  text-align: center;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--geo-faint);
+  animation: var(--coach-loop) linear infinite;
+}
+
+.coach-step b {
+  color: var(--geo-ink);
+  font-weight: 800;
+}
+
+.coach-step-n {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  transform: rotate(45deg);
+  border-radius: 6px;
+  background: #0b0910;
+  box-shadow: inset 0.6px 0.8px 1px rgba(0, 0, 0, 0.9), 0.7px 0.8px 0 rgba(224, 232, 255, 0.2);
+  font-family: var(--font-tech);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--geo-soft);
+}
+
+.coach-step-1 { animation-name: coachStep1; }
+.coach-step-2 { animation-name: coachStep2; }
+.coach-step-3 { animation-name: coachStep3; }
+
+/* the number sits upright inside the rotated socket */
+.coach-step-n i {
+  display: block;
+  font-style: normal;
+  transform: rotate(-45deg);
+}
+
+@keyframes coachStep1 {
+  0%, 38% { color: var(--geo-ink); border-color: rgba(143, 227, 255, 0.35); background: rgba(143, 227, 255, 0.06); }
+  42%, 100% { color: var(--geo-faint); border-color: transparent; background: transparent; }
+}
+
+@keyframes coachStep2 {
+  0%, 40% { color: var(--geo-faint); border-color: transparent; background: transparent; }
+  44%, 58% { color: var(--geo-ink); border-color: rgba(143, 227, 255, 0.35); background: rgba(143, 227, 255, 0.06); }
+  62%, 100% { color: var(--geo-faint); border-color: transparent; background: transparent; }
+}
+
+@keyframes coachStep3 {
+  0%, 56% { color: var(--geo-faint); border-color: transparent; background: transparent; }
+  60%, 90% { color: var(--geo-ink); border-color: rgba(180, 140, 255, 0.45); background: rgba(155, 124, 255, 0.08); }
+  95%, 100% { color: var(--geo-faint); border-color: transparent; background: transparent; }
+}
+
+.coach-foot {
+  width: 100%;
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.coach-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--geo-soft);
+}
+
+.coach-wait .geo-status-gem {
+  animation: coachGemBreath 1.8s ease-in-out infinite;
+}
+
+@keyframes coachGemBreath {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.coach-skip {
+  appearance: none;
+  border: 1px solid var(--geo-hair);
+  border-radius: 12px;
+  background: transparent;
+  padding: 8px 16px;
+  color: var(--geo-faint);
+  font-family: var(--font-stone-ui);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.coach-skip:hover {
+  color: #ffffff;
+  border-color: rgba(155, 124, 255, 0.5);
+}
+
+.coach-done {
+  margin: 4px 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--geo-soft);
+}
+
+.coach-backdrop.is-done .coach-title {
+  color: #ffffff;
+  text-shadow: 0 0 26px rgba(143, 227, 255, 0.7);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coach-backdrop, .coach-panel, .coach-step, .coach-wait .geo-status-gem { animation: none !important; }
+  .coach-step { color: var(--geo-ink); }
+}
+
+/* phone: the Recenter stone pulses until the player has pressed it once */
+.ctl-stone-recenter.is-coach {
+  border-color: rgba(143, 227, 255, 0.6);
+  animation: ctlCoachPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes ctlCoachPulse {
+  0%, 100% { box-shadow: inset 1px 1px 0 rgba(223, 232, 255, 0.16), 0 0 0 rgba(143, 227, 255, 0); }
+  50% { box-shadow: inset 1px 1px 0 rgba(223, 232, 255, 0.16), 0 0 22px rgba(143, 227, 255, 0.55); }
+}
+
+.audio-unlock-pill {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  appearance: none;
+  border: 1px solid rgba(155, 124, 255, 0.45);
+  border-radius: 999px;
+  background: rgba(15, 13, 22, 0.88);
+  backdrop-filter: blur(8px);
+  color: #e4d8ff;
+  font-family: var(--font-stone-ui);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 8px 16px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(228, 216, 255, 0.18);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+
+.audio-unlock-pill:hover {
+  border-color: rgba(143, 227, 255, 0.75);
+  color: #ffffff;
+}
+
+.audio-unlock-pill:active {
+  transform: translateX(-50%) scale(0.97);
+}
+
+.ctl-sheet-test {
+  appearance: none;
+  min-height: 44px;
+  border: 1px solid rgba(155, 124, 255, 0.35);
+  border-radius: 14px;
+  background: rgba(155, 124, 255, 0.1);
+  color: #e4d8ff;
+  font-family: var(--font-stone-ui);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.ctl-sheet-test:active {
+  color: #ffffff;
+  border-color: rgba(155, 124, 255, 0.7);
+  background: rgba(155, 124, 255, 0.2);
 }

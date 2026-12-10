@@ -125,8 +125,8 @@ export class HostTransport {
     }
   }
 
-  sendFeedback(kind: number, intensity = 1): void {
-    const buf = encodeFeedbackPacket({ kind, intensity });
+  sendFeedback(kind: number, intensity = 1, detail = 0, flags = 0): void {
+    const buf = encodeFeedbackPacket({ kind, intensity, detail, flags });
     if (this.preferWebRTC && this.dc && this.dc.readyState === 'open') {
       try {
         this.dc.send(buf);

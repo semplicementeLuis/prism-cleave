@@ -9,7 +9,7 @@ export const FLAG_RECENTER = 1 << 2;
 
 export const SENSOR_PACKET_BYTES = 46;
 export const PING_PACKET_BYTES = 9;
-export const FEEDBACK_PACKET_BYTES = 6;
+export const FEEDBACK_PACKET_BYTES = 10;
 
 export const FEEDBACK_SLICE = 1;
 export const FEEDBACK_COMBO = 2;
@@ -17,6 +17,38 @@ export const FEEDBACK_BOMB = 3;
 export const FEEDBACK_MISS = 4;
 export const FEEDBACK_CALIBRATED = 5;
 export const FEEDBACK_GAME_START = 6;
+export const FEEDBACK_WHOOSH = 7;
+export const FEEDBACK_GEODE_SPAWN = 8;
+export const FEEDBACK_GEODE_HIT = 9;
+export const FEEDBACK_GEODE_SHATTER = 10;
+export const FEEDBACK_POWER_UP = 11;
+export const FEEDBACK_STAGE_UP = 12;
+export const FEEDBACK_GAME_OVER = 13;
+
+export const FB_FLAG_CRITICAL = 1 << 0;
+export const FB_FLAG_BONUS_FRUIT = 1 << 1;
+export const FB_FLAG_DOUBLE_POINTS = 1 << 2;
+export const FB_FLAG_WIDE_BLADE = 1 << 3;
+export const FB_FLAG_SLOW_MO = 1 << 4;
+export const FB_FLAG_FRENZY = 1 << 5;
+export const FB_FLAG_SHELL_CHIP = 1 << 6;
+
+export const FRUIT_WEIGHT_LIGHT = 0;
+export const FRUIT_WEIGHT_MEDIUM = 1;
+export const FRUIT_WEIGHT_HEAVY = 2;
+export const FRUIT_WEIGHT_UI = 3;
+
+export const GEODE_CODE_FRENZY = 0;
+export const GEODE_CODE_SWARM = 1;
+export const GEODE_CODE_RELIC = 2;
+
+export const POWER_CODE_SLOW_MO = 0;
+export const POWER_CODE_FRENZY = 1;
+export const POWER_CODE_DOUBLE_POINTS = 2;
+export const POWER_CODE_RESET_LIVES = 3;
+export const POWER_CODE_TIME_BONUS = 4;
+export const POWER_CODE_WIDE_BLADE = 5;
+export const POWER_CODE_COMBO_EXTEND = 6;
 
 export type GamePhaseMsg = 'menu' | 'playing' | 'paused' | 'gameover' | 'lab';
 export type GameModeMsg = 'classic' | 'zen';
@@ -52,6 +84,8 @@ export interface PingPacket {
 export interface FeedbackPacket {
   kind: number;
   intensity: number;
+  detail?: number;
+  flags?: number;
 }
 
 export function encodeSensorPacket(p: SensorPacket, out?: ArrayBuffer): ArrayBuffer {
@@ -120,16 +154,21 @@ export function encodeFeedbackPacket(p: FeedbackPacket): ArrayBuffer {
   view.setUint8(0, PACKET_FEEDBACK);
   view.setUint8(1, p.kind & 0xff);
   view.setFloat32(2, p.intensity, true);
+  view.setUint16(6, (p.detail ?? 0) & 0xffff, true);
+  view.setUint16(8, (p.flags ?? 0) & 0xffff, true);
   return buf;
 }
 
 export function decodeFeedbackPacket(buf: ArrayBufferLike, byteOffset = 0): FeedbackPacket | null {
-  if (buf.byteLength - byteOffset < FEEDBACK_PACKET_BYTES) return null;
-  const view = new DataView(buf, byteOffset, FEEDBACK_PACKET_BYTES);
+  const avail = buf.byteLength - byteOffset;
+  if (avail < 6) return null;
+  const view = new DataView(buf, byteOffset, avail >= FEEDBACK_PACKET_BYTES ? FEEDBACK_PACKET_BYTES : 6);
   if (view.getUint8(0) !== PACKET_FEEDBACK) return null;
   return {
     kind: view.getUint8(1),
     intensity: view.getFloat32(2, true),
+    detail: avail >= FEEDBACK_PACKET_BYTES ? view.getUint16(6, true) : 0,
+    flags: avail >= FEEDBACK_PACKET_BYTES ? view.getUint16(8, true) : 0,
   };
 }
 

@@ -32,9 +32,12 @@ import {
   encodeFeedbackPacket,
   encodePingPacket,
   encodeSensorPacket,
+  FB_FLAG_CRITICAL,
+  FB_FLAG_DOUBLE_POINTS,
   FEEDBACK_COMBO,
   FLAG_HOLD_MODE,
   FLAG_TOUCH_DOWN,
+  PACKET_FEEDBACK,
   PACKET_PING,
 } from '../src/shared/protocol.js';
 
@@ -71,11 +74,31 @@ test('binary protocol round-trips sensor, ping, and feedback packets', () => {
   assert.equal(pingOut.id, 77);
   assert.equal(pingOut.sentAtMs, 12345);
 
-  const fbBuf = encodeFeedbackPacket({ kind: FEEDBACK_COMBO, intensity: 0.85 });
+  const fbBuf = encodeFeedbackPacket({
+    kind: FEEDBACK_COMBO,
+    intensity: 0.85,
+    detail: 4,
+    flags: FB_FLAG_CRITICAL | FB_FLAG_DOUBLE_POINTS,
+  });
   const fbOut = decodeFeedbackPacket(fbBuf);
   assert.ok(fbOut);
   assert.equal(fbOut.kind, FEEDBACK_COMBO);
   assert.ok(Math.abs(fbOut.intensity - 0.85) < 1e-5);
+  assert.equal(fbOut.detail, 4);
+  assert.equal(fbOut.flags, FB_FLAG_CRITICAL | FB_FLAG_DOUBLE_POINTS);
+
+  // Backward-compatible decode of legacy 6-byte feedback packets
+  const legacyBuf = new ArrayBuffer(6);
+  const legacyView = new DataView(legacyBuf);
+  legacyView.setUint8(0, PACKET_FEEDBACK);
+  legacyView.setUint8(1, FEEDBACK_COMBO);
+  legacyView.setFloat32(2, 0.5, true);
+  const legacyOut = decodeFeedbackPacket(legacyBuf);
+  assert.ok(legacyOut);
+  assert.equal(legacyOut.kind, FEEDBACK_COMBO);
+  assert.ok(Math.abs(legacyOut.intensity - 0.5) < 1e-5);
+  assert.equal(legacyOut.detail, 0);
+  assert.equal(legacyOut.flags, 0);
 });
 
 test('quaternion laser-ray calibration works across flat, angled, and upright grips + alpha wrap-around', () => {

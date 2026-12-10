@@ -4,17 +4,38 @@ import {
   FEEDBACK_BOMB,
   FEEDBACK_CALIBRATED,
   FEEDBACK_COMBO,
+  FEEDBACK_GAME_OVER,
   FEEDBACK_GAME_START,
+  FEEDBACK_GEODE_HIT,
+  FEEDBACK_GEODE_SHATTER,
+  FEEDBACK_GEODE_SPAWN,
   FEEDBACK_MISS,
+  FEEDBACK_POWER_UP,
   FEEDBACK_SLICE,
+  FEEDBACK_STAGE_UP,
+  FEEDBACK_WHOOSH,
   FLAG_HOLD_MODE,
   FLAG_RECENTER,
   FLAG_TOUCH_DOWN,
+  GEODE_CODE_SWARM,
+  POWER_CODE_COMBO_EXTEND,
+  POWER_CODE_DOUBLE_POINTS,
+  POWER_CODE_FRENZY,
+  POWER_CODE_RESET_LIVES,
+  POWER_CODE_SLOW_MO,
+  POWER_CODE_TIME_BONUS,
+  POWER_CODE_WIDE_BLADE,
   type FeedbackPacket,
   type GameCommandAction,
   type GameStatePayload,
 } from '../../shared/protocol.js';
 import { SoundEngine } from '../audio/soundEngine.js';
+import { RELIC_POWER_SPECS, type RelicPowerKind } from '../games/fruitNinja/types.js';
+import {
+  HapticsEngine,
+  detectHapticCapability,
+  type HapticStrength,
+} from '../input/hapticsEngine.js';
 import { GEM_COLORS, Gem, Icon } from '../ui/crystal.js';
 import {
   CHAIN_WINDOW_MS,
@@ -48,13 +69,36 @@ interface Fx {
 const SHARDS_SLICE = 7;
 const SHARDS_COMBO = 14;
 
-/** Haptics where the browser has them (Android Chrome); a silent no-op on iOS Safari. */
-function buzz(pattern: number | number[]): void {
+const STORAGE_HAPTICS_ENABLED = 'prism_cleave_haptics_enabled';
+const STORAGE_HAPTICS_STRENGTH = 'prism_cleave_haptics_strength';
+
+const POWER_BY_CODE: Record<number, RelicPowerKind> = {
+  [POWER_CODE_SLOW_MO]: 'slow_mo',
+  [POWER_CODE_FRENZY]: 'frenzy',
+  [POWER_CODE_DOUBLE_POINTS]: 'double_points',
+  [POWER_CODE_RESET_LIVES]: 'reset_lives',
+  [POWER_CODE_TIME_BONUS]: 'time_bonus',
+  [POWER_CODE_WIDE_BLADE]: 'wide_blade',
+  [POWER_CODE_COMBO_EXTEND]: 'combo_extend',
+};
+
+function readHapticsEnabled(): boolean {
   try {
-    navigator.vibrate?.(pattern);
+    const raw = localStorage.getItem(STORAGE_HAPTICS_ENABLED);
+    return raw === null ? true : raw !== 'false';
   } catch {
-    /* ignore */
+    return true;
   }
+}
+
+function readHapticsStrength(): HapticStrength {
+  try {
+    const raw = localStorage.getItem(STORAGE_HAPTICS_STRENGTH);
+    if (raw === 'subtle' || raw === 'normal' || raw === 'strong') return raw;
+  } catch {
+    // ignore
+  }
+  return 'normal';
 }
 
 type SensitivityPreset = 'low' | 'medium' | 'high';
@@ -99,17 +143,24 @@ export function ControllerPage() {
   const [touchDown, setTouchDown] = useState(false);
   const [sensitivity, setSensitivity] = useState<SensitivityPreset>('medium');
   const [phoneAudio, setPhoneAudio] = useState(false);
+  const [hapticsEnabled, setHapticsEnabled] = useState<boolean>(readHapticsEnabled);
+  const [hapticsStrength, setHapticsStrength] = useState<HapticStrength>(readHapticsStrength);
+  const [hapticCap] = useState(() => detectHapticCapability());
+  const [hapticTestMsg, setHapticTestMsg] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [sendHz, setSendHz] = useState(0);
   const [rippleKey, setRippleKey] = useState(0);
   const [fx, setFx] = useState<Fx | null>(null);
   const [chain, setChain] = useState(0);
+  /** Recenter pulses until the player has pressed it once (the PC is showing how). */
+  const [recenterTaught, setRecenterTaught] = useState(false);
   const chainRef = useRef<ChainState>(EMPTY_CHAIN);
   const chainTimerRef = useRef<number | null>(null);
 
   const transportRef = useRef<ControllerTransport | null>(null);
   const soundRef = useRef<SoundEngine | null>(null);
+  const hapticsRef = useRef<HapticsEngine | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
   const holdModeRef = useRef(true);
@@ -137,6 +188,52 @@ export function ControllerPage() {
   useEffect(() => {
     phoneAudioRef.current = phoneAudio;
   }, [phoneAudio]);
+
+  useEffect(() => {
+    const engine = new HapticsEngine({
+      enabled: readHapticsEnabled(),
+      strength: readHapticsStrength(),
+    });
+    hapticsRef.current = engine;
+    return () => {
+      engine.dispose();
+      hapticsRef.current = null;
+      soundRef.current?.dispose();
+      soundRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onGestureUnlock = () => {
+      if (phoneAudioRef.current && soundRef.current && !soundRef.current.isRunning()) {
+        void soundRef.current.unlock();
+      }
+    };
+    window.addEventListener('pointerdown', onGestureUnlock, true);
+    window.addEventListener('touchstart', onGestureUnlock, true);
+    return () => {
+      window.removeEventListener('pointerdown', onGestureUnlock, true);
+      window.removeEventListener('touchstart', onGestureUnlock, true);
+    };
+  }, []);
+
+  useEffect(() => {
+    hapticsRef.current?.setEnabled(hapticsEnabled);
+    try {
+      localStorage.setItem(STORAGE_HAPTICS_ENABLED, String(hapticsEnabled));
+    } catch {
+      // ignore
+    }
+  }, [hapticsEnabled]);
+
+  useEffect(() => {
+    hapticsRef.current?.setStrength(hapticsStrength);
+    try {
+      localStorage.setItem(STORAGE_HAPTICS_STRENGTH, hapticsStrength);
+    } catch {
+      // ignore
+    }
+  }, [hapticsStrength]);
 
   useEffect(() => {
     const preventGesture = (e: Event) => e.preventDefault();
@@ -187,38 +284,86 @@ export function ControllerPage() {
     if (!activated || !roomId) return;
 
     const handleFeedback = (fb: FeedbackPacket) => {
+      const m = motionRef.current;
+      const motionBoost = Math.min(
+        1,
+        Math.hypot(m.rotAlpha, m.rotBeta, m.rotGamma) / 420 + m.linAccelMag / 24,
+      );
+
       switch (fb.kind) {
         case FEEDBACK_SLICE: {
           const next = chainAfterSlice(chainRef.current, performance.now());
           publishChain(next);
           fireFx('slice', chainColor(next.count));
-          buzz(next.count >= 5 ? 14 : 8);
-          if (phoneAudioRef.current) soundRef.current?.playSlice(Math.max(0, next.count - 1), 1);
+          hapticsRef.current?.playFeedback(fb, { chain: next.count, motionBoost });
+          if (phoneAudioRef.current) soundRef.current?.playSlice(Math.max(0, next.count - 1), fb.intensity);
           break;
         }
+        case FEEDBACK_WHOOSH:
+          hapticsRef.current?.playFeedback(fb, { chain: chainRef.current.count, motionBoost });
+          if (phoneAudioRef.current) soundRef.current?.playWhoosh(fb.intensity);
+          break;
         case FEEDBACK_COMBO:
           fireFx('combo', GEM_COLORS.topaz);
-          buzz([14, 40, 22]);
-          if (phoneAudioRef.current) soundRef.current?.playCombo(Math.max(3, chainRef.current.count));
+          hapticsRef.current?.playFeedback(fb, { chain: chainRef.current.count, motionBoost });
+          if (phoneAudioRef.current) {
+            soundRef.current?.playCombo(Math.max(3, fb.detail || chainRef.current.count));
+          }
+          break;
+        case FEEDBACK_GEODE_SPAWN:
+          hapticsRef.current?.playFeedback(fb, { chain: chainRef.current.count, motionBoost });
+          if (phoneAudioRef.current) soundRef.current?.playGeodeSpawn();
+          break;
+        case FEEDBACK_GEODE_HIT:
+          fireFx('slice', GEM_COLORS.amethyst);
+          hapticsRef.current?.playFeedback(fb, { chain: chainRef.current.count, motionBoost });
+          if (phoneAudioRef.current) soundRef.current?.playGeodeFocusHit(Math.max(1, fb.detail ?? 1));
+          break;
+        case FEEDBACK_GEODE_SHATTER: {
+          const isSwarm = (fb.detail ?? 0) === GEODE_CODE_SWARM;
+          fireFx('combo', isSwarm ? GEM_COLORS.emerald : GEM_COLORS.topaz);
+          hapticsRef.current?.playFeedback(fb, { chain: chainRef.current.count, motionBoost });
+          if (phoneAudioRef.current) {
+            soundRef.current?.playGeodeShatter(isSwarm ? 'geode_swarm' : 'geode_frenzy');
+          }
+          break;
+        }
+        case FEEDBACK_POWER_UP: {
+          const powerKind = POWER_BY_CODE[fb.detail ?? -1];
+          const spec = powerKind ? RELIC_POWER_SPECS[powerKind] : undefined;
+          fireFx('combo', spec?.color ?? GEM_COLORS.topaz);
+          hapticsRef.current?.playFeedback(fb, { chain: chainRef.current.count, motionBoost });
+          if (phoneAudioRef.current && powerKind) soundRef.current?.playPowerUp(powerKind);
+          break;
+        }
+        case FEEDBACK_STAGE_UP:
+          fireFx('calib', GEM_COLORS.sapphire);
+          hapticsRef.current?.playFeedback(fb, { chain: chainRef.current.count, motionBoost });
           break;
         case FEEDBACK_BOMB:
           publishChain(chainBroken(chainRef.current));
           fireFx('bomb', GEM_COLORS.ruby);
-          buzz([60, 40, 90]);
+          hapticsRef.current?.playFeedback(fb, { chain: chainRef.current.count, motionBoost });
           if (phoneAudioRef.current) soundRef.current?.playBombExplode();
           break;
         case FEEDBACK_MISS:
           publishChain(chainBroken(chainRef.current));
           fireFx('miss', GEM_COLORS.ruby);
-          buzz(24);
+          hapticsRef.current?.playFeedback(fb, { chain: chainRef.current.count, motionBoost });
           break;
         case FEEDBACK_CALIBRATED:
           fireFx('calib', GEM_COLORS.ice);
+          hapticsRef.current?.playFeedback(fb, { chain: chainRef.current.count, motionBoost });
           break;
         case FEEDBACK_GAME_START:
           publishChain(EMPTY_CHAIN);
           fireFx('start', GEM_COLORS.emerald);
-          buzz(18);
+          hapticsRef.current?.playFeedback(fb, { chain: 0, motionBoost });
+          break;
+        case FEEDBACK_GAME_OVER:
+          publishChain(EMPTY_CHAIN);
+          fireFx('miss', GEM_COLORS.ruby);
+          hapticsRef.current?.playFeedback(fb, { chain: 0, motionBoost });
           break;
         default:
           break;
@@ -227,8 +372,10 @@ export function ControllerPage() {
 
     // Dev only: replay host feedback from the console, e.g. __ctlFeedback(1) for a slice, 2 combo, 3 bomb.
     if (import.meta.env.DEV) {
-      (window as unknown as { __ctlFeedback?: (kind: number) => void }).__ctlFeedback = (kind) =>
-        handleFeedback({ kind, intensity: 1 });
+      (window as unknown as {
+        __ctlFeedback?: (kind: number, intensity?: number, detail?: number, flags?: number) => void;
+      }).__ctlFeedback = (kind, intensity = 1, detail = 0, flags = 0) =>
+        handleFeedback({ kind, intensity, detail, flags });
     }
 
     const transport = new ControllerTransport(roomId, {
@@ -301,6 +448,9 @@ export function ControllerPage() {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         void acquireWakeLock();
+        if (phoneAudioRef.current) {
+          void soundRef.current?.unlock();
+        }
       }
     };
 
@@ -362,14 +512,16 @@ export function ControllerPage() {
 
     await acquireWakeLock();
     pendingRecenterRef.current = true;
+    hapticsRef.current?.playGesture('arm');
     setActivated(true);
   };
 
   const triggerRecenter = () => {
     pendingRecenterRef.current = true;
+    setRecenterTaught(true);
     setRippleKey((k) => k + 1);
     fireFx('calib', GEM_COLORS.ice);
-    buzz(10);
+    hapticsRef.current?.playGesture('recenter');
     flushNowRef.current?.();
     if (phoneAudioRef.current) soundRef.current?.playCalibrate();
   };
@@ -382,7 +534,7 @@ export function ControllerPage() {
 
   const sendCommand = (action: GameCommandAction) => {
     transportRef.current?.sendGameCommand(action);
-    buzz(10);
+    hapticsRef.current?.playGesture('uiTap');
     if (phoneAudioRef.current) soundRef.current?.playCalibrate();
   };
 
@@ -450,11 +602,15 @@ export function ControllerPage() {
       return;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
+    hapticsRef.current?.playGesture('arm');
     setThumb(true);
   };
   const padUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (holdMode) setThumb(false);
+    if (holdMode) {
+      if (touchDownRef.current) hapticsRef.current?.playGesture('sheathe');
+      setThumb(false);
+    }
   };
 
   return (
@@ -545,7 +701,7 @@ export function ControllerPage() {
       {/* Thumb zone: two secondary stones far apart, then the big blade crystal */}
       <nav className="ctl-actions" aria-label="Controls">
         <button
-          className="ctl-stone ctl-stone-recenter"
+          className={`ctl-stone ctl-stone-recenter ${recenterTaught ? '' : 'is-coach'}`}
           onPointerDown={(e) => {
             e.preventDefault();
             triggerRecenter();
@@ -577,7 +733,12 @@ export function ControllerPage() {
           aria-label={holdMode ? 'Hold to slice' : 'Tap to recenter'}
           onPointerDown={padDown}
           onPointerUp={padUp}
-          onPointerCancel={() => holdMode && setThumb(false)}
+          onPointerCancel={() => {
+            if (holdMode) {
+              if (touchDownRef.current) hapticsRef.current?.playGesture('sheathe');
+              setThumb(false);
+            }
+          }}
           onContextMenu={(e) => e.preventDefault()}
         >
           <svg className="ctl-pad-facets" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -643,13 +804,86 @@ export function ControllerPage() {
                 aria-checked={phoneAudio}
                 className={`ios-switch ${phoneAudio ? 'on' : ''}`}
                 onClick={() => {
-                  soundRef.current?.unlock();
-                  setPhoneAudio((v) => !v);
+                  const next = !phoneAudio;
+                  setPhoneAudio(next);
+                  if (next) {
+                    if (!soundRef.current) {
+                      soundRef.current = new SoundEngine();
+                    }
+                    void soundRef.current.unlock().then((ok) => {
+                      if (ok) soundRef.current?.playCalibrate();
+                    });
+                  }
                 }}
               >
                 <span />
               </button>
             </div>
+
+            <div className="sheet-row-switch">
+              <span>Haptics</span>
+              <button
+                role="switch"
+                aria-checked={hapticsEnabled}
+                className={`ios-switch ${hapticsEnabled ? 'on' : ''}`}
+                onClick={() => {
+                  const next = !hapticsEnabled;
+                  setHapticsEnabled(next);
+                  setHapticTestMsg(null);
+                  hapticsRef.current?.setEnabled(next);
+                  if (next) hapticsRef.current?.playGesture('uiTap');
+                }}
+              >
+                <span />
+              </button>
+            </div>
+
+            {hapticsEnabled && (hapticCap === 'vibrate' || hapticCap === 'native-bridge') && (
+              <>
+                <div className="sheet-group">
+                  <span className="sheet-label">Vibration</span>
+                  <div className="seg-control seg-3">
+                    {(['subtle', 'normal', 'strong'] as const).map((s) => (
+                      <button
+                        key={s}
+                        className={hapticsStrength === s ? 'active' : ''}
+                        onClick={() => {
+                          setHapticsStrength(s);
+                          hapticsRef.current?.setStrength(s);
+                          const ok = hapticsRef.current?.testPulse() ?? false;
+                          setHapticTestMsg(ok ? null : 'Vibration blocked by browser or OS settings.');
+                        }}
+                      >
+                        {s === 'subtle' ? 'Subtle' : s === 'normal' ? 'Normal' : 'Strong'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="ctl-sheet-test"
+                  onClick={() => {
+                    const ok = hapticsRef.current?.testPulse() ?? false;
+                    setHapticTestMsg(
+                      ok ? 'Pulse sent!' : 'Vibration blocked by browser, battery saver, or silent mode.',
+                    );
+                  }}
+                >
+                  Test vibration
+                </button>
+                {hapticTestMsg && <p className="sheet-note">{hapticTestMsg}</p>}
+              </>
+            )}
+
+            {hapticsEnabled && hapticCap === 'ios-switch' && (
+              <p className="sheet-note">
+                iPhone browsers (Safari/Chrome on iOS) block web vibration during gameplay. Full dynamic vibration works on Android or in a native iOS app.
+              </p>
+            )}
+
+            {hapticsEnabled && hapticCap === 'none' && (
+              <p className="sheet-note">This browser does not expose vibration hardware.</p>
+            )}
 
             {gameState.phase !== 'menu' && gameState.phase !== 'lab' && (
               <button
@@ -665,7 +899,14 @@ export function ControllerPage() {
 
             <div className="sheet-meta">
               {connStatus.transport === 'webrtc' ? 'P2P WebRTC' : 'WebSocket'} • {sendHz} Hz • WakeLock{' '}
-              {wakeLockActive ? 'ON' : 'OFF'}
+              {wakeLockActive ? 'ON' : 'OFF'} •{' '}
+              {hapticCap === 'vibrate'
+                ? 'Haptics: Android'
+                : hapticCap === 'native-bridge'
+                  ? 'Haptics: Native'
+                  : hapticCap === 'ios-switch'
+                    ? 'Haptics: iOS Safari (limited)'
+                    : 'Haptics: Unavailable'}
             </div>
           </div>
         </div>

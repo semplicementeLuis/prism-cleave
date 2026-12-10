@@ -1,10 +1,38 @@
 import { clamp, segmentCircleIntersect } from '../../../shared/math.js';
 import {
+  FB_FLAG_BONUS_FRUIT,
+  FB_FLAG_CRITICAL,
+  FB_FLAG_DOUBLE_POINTS,
+  FB_FLAG_FRENZY,
+  FB_FLAG_SHELL_CHIP,
+  FB_FLAG_SLOW_MO,
+  FB_FLAG_WIDE_BLADE,
   FEEDBACK_BOMB,
   FEEDBACK_COMBO,
+  FEEDBACK_GAME_OVER,
   FEEDBACK_GAME_START,
+  FEEDBACK_GEODE_HIT,
+  FEEDBACK_GEODE_SHATTER,
+  FEEDBACK_GEODE_SPAWN,
   FEEDBACK_MISS,
+  FEEDBACK_POWER_UP,
   FEEDBACK_SLICE,
+  FEEDBACK_STAGE_UP,
+  FEEDBACK_WHOOSH,
+  FRUIT_WEIGHT_HEAVY,
+  FRUIT_WEIGHT_LIGHT,
+  FRUIT_WEIGHT_MEDIUM,
+  FRUIT_WEIGHT_UI,
+  GEODE_CODE_FRENZY,
+  GEODE_CODE_RELIC,
+  GEODE_CODE_SWARM,
+  POWER_CODE_COMBO_EXTEND,
+  POWER_CODE_DOUBLE_POINTS,
+  POWER_CODE_FRENZY,
+  POWER_CODE_RESET_LIVES,
+  POWER_CODE_SLOW_MO,
+  POWER_CODE_TIME_BONUS,
+  POWER_CODE_WIDE_BLADE,
   type GameCommandAction,
 } from '../../../shared/protocol.js';
 import type { SoundEngine } from '../../audio/soundEngine.js';
@@ -23,6 +51,7 @@ import {
   type FloatingText,
   type FrenzyCoreVariant,
   type FruitEntity,
+  type FruitKind,
   type GameHudSnapshot,
   type GameMode,
   type GamePhase,
@@ -59,9 +88,55 @@ import { stageAt } from './difficultyLadder.js';
 import { GeodeDirector } from './geodeDirector.js';
 
 export interface EngineCallbacks {
-  onFeedback: (kind: number, intensity?: number) => void;
+  onFeedback: (kind: number, intensity?: number, detail?: number, flags?: number) => void;
   onHudChange?: (hud: GameHudSnapshot) => void;
   onOpenLeaderboard?: () => void;
+}
+
+function fruitWeightTier(kind: FruitKind): number {
+  switch (kind) {
+    case 'watermelon':
+    case 'pineapple':
+    case 'dragonfruit':
+    case 'pomegranate':
+      return FRUIT_WEIGHT_HEAVY;
+    case 'strawberry':
+    case 'lemon':
+    case 'kiwi':
+      return FRUIT_WEIGHT_LIGHT;
+    default:
+      return FRUIT_WEIGHT_MEDIUM;
+  }
+}
+
+function geodeKindCode(kind: GeodeKind): number {
+  switch (kind) {
+    case 'geode_frenzy':
+      return GEODE_CODE_FRENZY;
+    case 'geode_swarm':
+      return GEODE_CODE_SWARM;
+    case 'geode_relic':
+      return GEODE_CODE_RELIC;
+  }
+}
+
+function relicPowerCode(power: RelicPowerKind): number {
+  switch (power) {
+    case 'slow_mo':
+      return POWER_CODE_SLOW_MO;
+    case 'frenzy':
+      return POWER_CODE_FRENZY;
+    case 'double_points':
+      return POWER_CODE_DOUBLE_POINTS;
+    case 'reset_lives':
+      return POWER_CODE_RESET_LIVES;
+    case 'time_bonus':
+      return POWER_CODE_TIME_BONUS;
+    case 'wide_blade':
+      return POWER_CODE_WIDE_BLADE;
+    case 'combo_extend':
+      return POWER_CODE_COMBO_EXTEND;
+  }
 }
 
 const STORAGE_BEST_CLASSIC = 'prism_cleave_best_classic';
@@ -181,6 +256,24 @@ export class FruitNinjaEngine {
   private shakeY = 0;
   private screenFlashAlpha = 0;
   private screenFlashColor = '#ffffff';
+  private lastSliceFeedbackMs = -Infinity;
+  private lastWhooshFeedbackMs = -Infinity;
+
+  private activePowerFlags(): number {
+    if (!this.activePower) return 0;
+    switch (this.activePower.kind) {
+      case 'double_points':
+        return FB_FLAG_DOUBLE_POINTS;
+      case 'wide_blade':
+        return FB_FLAG_WIDE_BLADE;
+      case 'slow_mo':
+        return FB_FLAG_SLOW_MO;
+      case 'frenzy':
+        return FB_FLAG_FRENZY;
+      default:
+        return 0;
+    }
+  }
 
   constructor(sound: SoundEngine, callbacks: EngineCallbacks) {
     this.sound = sound;
@@ -315,6 +408,8 @@ export class FruitNinjaEngine {
     this.pendingLaunches = [];
     this.waveDirector.reset();
     this.resumeSlowMoSec = 0;
+    this.lastSliceFeedbackMs = -Infinity;
+    this.lastWhooshFeedbackMs = -Infinity;
     this.setupMenu();
   }
 
@@ -428,9 +523,11 @@ export class FruitNinjaEngine {
     this.shatterRings = [];
     this.labTargets = [];
     this.comboCount = 0;
+    this.lastSliceFeedbackMs = -Infinity;
+    this.lastWhooshFeedbackMs = -Infinity;
     this.waveDirector.reset();
     this.sound.playGameStart();
-    this.callbacks.onFeedback(FEEDBACK_GAME_START, 1);
+    this.callbacks.onFeedback(FEEDBACK_GAME_START, 1, mode === 'zen' ? 1 : 0, 0);
     this.emitHud();
   }
 
@@ -669,6 +766,9 @@ export class FruitNinjaEngine {
       this.bestZen = this.score;
       localStorage.setItem(STORAGE_BEST_ZEN, String(this.bestZen));
     }
+    if (this.mode === 'zen') {
+      this.callbacks.onFeedback(FEEDBACK_GAME_OVER, 0.9, 1, 0);
+    }
     this.spawnGameOverOrbs();
     this.emitHud();
   }
@@ -701,8 +801,17 @@ export class FruitNinjaEngine {
   private onClassicPlan(plan: { stageIndex: number; stageName: string; maxOnScreen: number; pacingPhase: PacingPhase }): void {
     this.classicSoftCap = plan.maxOnScreen;
     if (plan.stageIndex !== this.stageIndex) {
+      const prevStage = this.stageIndex;
       this.stageIndex = plan.stageIndex;
       this.stageName = plan.stageName;
+      if (prevStage > 0 && plan.stageIndex > prevStage) {
+        this.callbacks.onFeedback(
+          FEEDBACK_STAGE_UP,
+          clamp(0.65 + plan.stageIndex * 0.06, 0.7, 1.15),
+          plan.stageIndex,
+          0,
+        );
+      }
       if (!this.banner && !this.focusState) {
         this.showBonusBanner(`STAGE ${plan.stageIndex}`, plan.stageName.toUpperCase(), STAGE_BANNER_COLOR, 1.2);
       }
@@ -831,6 +940,7 @@ export class FruitNinjaEngine {
     };
     this.geodes.push(geode);
     this.sound.playGeodeSpawn?.();
+    this.callbacks.onFeedback(FEEDBACK_GEODE_SPAWN, 0.7, geodeKindCode(kind), 0);
     return geode;
   }
 
@@ -1045,7 +1155,7 @@ export class FruitNinjaEngine {
 
     this.sound.playGeodeShatter?.('geode_relic');
     this.sound.playPowerUp?.(power);
-    this.callbacks.onFeedback(FEEDBACK_COMBO, 0.9);
+    this.callbacks.onFeedback(FEEDBACK_POWER_UP, 1, relicPowerCode(power), this.activePowerFlags());
     this.shakeStrength = Math.max(this.shakeStrength, 10);
     this.screenFlashColor = spec.color;
     this.screenFlashAlpha = 0.22;
@@ -1104,7 +1214,8 @@ export class FruitNinjaEngine {
       this.emitGeodeHitVfx(g, ux, uy, hitX, hitY, 1, 0, 4);
       this.shakeStrength = Math.max(this.shakeStrength, 2.2);
       this.sound.playGeodeFocusHit?.(1);
-      this.callbacks.onFeedback(FEEDBACK_SLICE, 0.8);
+      this.lastSliceFeedbackMs = nowMs;
+      this.callbacks.onFeedback(FEEDBACK_GEODE_HIT, 0.75, 1, this.activePowerFlags());
       return false;
     }
 
@@ -1128,14 +1239,21 @@ export class FruitNinjaEngine {
     g.vrY = clamp(g.vrY + ux * 3.6, -5.5, 5.5);
     g.vrZ = clamp(g.vrZ + (ux - uy) * 1.2, -3.5, 3.5);
 
-    if (this.focusState.hits % 3 === 0 && this.focusState.hits <= 12) {
+    const chipped = this.focusState.hits % 3 === 0 && this.focusState.hits <= 12;
+    if (chipped) {
       this.chipOneShellPlate(g, ux, uy);
     }
 
     this.emitGeodeHitVfx(g, ux, uy, hitX, hitY, 1, 0, 4);
     this.shakeStrength = Math.max(this.shakeStrength, 1.8);
     this.sound.playGeodeFocusHit?.(this.focusState.hits);
-    this.callbacks.onFeedback(FEEDBACK_SLICE, Math.min(1, 0.45 + this.focusState.hits * 0.03));
+    this.lastSliceFeedbackMs = nowMs;
+    this.callbacks.onFeedback(
+      FEEDBACK_GEODE_HIT,
+      clamp(0.4 + this.focusState.hits * 0.045, 0.4, 1.15),
+      this.focusState.hits,
+      (chipped ? FB_FLAG_SHELL_CHIP : 0) | this.activePowerFlags(),
+    );
     return false;
   }
 
@@ -1152,7 +1270,12 @@ export class FruitNinjaEngine {
       maxLife: 0.38,
     });
     this.sound.playGeodeShatter?.(g.kind);
-    this.callbacks.onFeedback(FEEDBACK_COMBO, 1);
+    this.callbacks.onFeedback(
+      FEEDBACK_GEODE_SHATTER,
+      clamp(0.7 + focus.hits * 0.04, 0.7, 1.35),
+      g.kind === 'geode_swarm' ? GEODE_CODE_SWARM : GEODE_CODE_FRENZY,
+      this.activePowerFlags(),
+    );
     this.hitstopUntilMs = nowMs + 65;
     this.shakeStrength = 14;
     this.screenFlashColor = g.color;
@@ -1252,7 +1375,7 @@ export class FruitNinjaEngine {
     if (entity.kind === 'bomb') {
       this.events.push({ type: 'bomb', x: entity.x, y: entity.y });
       this.sound.playBombExplode();
-      this.callbacks.onFeedback(FEEDBACK_BOMB, 1);
+      this.callbacks.onFeedback(FEEDBACK_BOMB, 1, 0, 0);
       this.shakeStrength = 22;
       this.screenFlashColor = '#ffffff';
       this.screenFlashAlpha = 0.82;
@@ -1390,7 +1513,8 @@ export class FruitNinjaEngine {
     if (entity.menuAction) {
       this.events.push({ type: 'cardSliced', id: entity.id, x: entity.x, y: entity.y, dirX: ux, dirY: uy });
       this.sound.playSlice(0, soundIntensity);
-      this.callbacks.onFeedback(FEEDBACK_SLICE, 0.9);
+      this.lastSliceFeedbackMs = nowMs;
+      this.callbacks.onFeedback(FEEDBACK_SLICE, clamp(0.6 + speedFactor * 0.2, 0.6, 1.0), FRUIT_WEIGHT_UI, 0);
       this.handleMenuAction(entity.menuAction);
       return;
     }
@@ -1414,7 +1538,25 @@ export class FruitNinjaEngine {
     }
 
     this.sound.playSlice(this.comboCount - 1, soundIntensity);
-    this.callbacks.onFeedback(FEEDBACK_SLICE, Math.min(1, 0.5 + this.comboCount * 0.15));
+    const centrality = clamp(1 - Math.abs(eccentricity), 0.05, 1);
+    const sliceIntensity = clamp(
+      0.32 +
+        (speedFactor - 0.35) * 0.32 +
+        centrality * 0.22 +
+        Math.min(this.comboCount - 1, 5) * 0.06 +
+        (spec.points > 1 ? 0.14 : 0),
+      0.25,
+      1.35,
+    );
+    let sliceFlags = this.activePowerFlags();
+    if (Math.abs(eccentricity) < 0.28 && speedFactor >= 1.15) {
+      sliceFlags |= FB_FLAG_CRITICAL;
+    }
+    if (spec.points > 1 || entity.isBonusFruit) {
+      sliceFlags |= FB_FLAG_BONUS_FRUIT;
+    }
+    this.lastSliceFeedbackMs = nowMs;
+    this.callbacks.onFeedback(FEEDBACK_SLICE, sliceIntensity, fruitWeightTier(entity.kind), sliceFlags);
 
     if (spec.points > 1) {
       this.texts.push({
@@ -1477,7 +1619,7 @@ export class FruitNinjaEngine {
       this.maxCombo = Math.max(this.maxCombo, this.comboCount);
       if (this.comboCount >= 4) this.lastCombo4AtSec = this.elapsedPlaySec;
       this.sound.playCombo(this.comboCount);
-      this.callbacks.onFeedback(FEEDBACK_COMBO, Math.min(1, bonus / 5));
+      this.callbacks.onFeedback(FEEDBACK_COMBO, clamp(bonus / 5, 0.4, 1.5), this.comboCount, this.activePowerFlags());
       this.hitstopUntilMs = nowMs + 18;
       this.shakeStrength = Math.max(this.shakeStrength, 7.5);
 
@@ -1683,8 +1825,15 @@ export class FruitNinjaEngine {
             if (res.hit) {
               this.labHits++;
               this.sound.playSlice(this.labHits % 4, 1);
-              this.callbacks.onFeedback(FEEDBACK_SLICE, 0.7);
               const errPx = Math.round(Math.hypot(res.hitX - target.x, res.hitY - target.y));
+              const bullseye = errPx < target.radius * 0.25;
+              this.lastSliceFeedbackMs = nowMs;
+              this.callbacks.onFeedback(
+                FEEDBACK_SLICE,
+                bullseye ? 0.95 : 0.65,
+                FRUIT_WEIGHT_UI,
+                bullseye ? FB_FLAG_CRITICAL : 0,
+              );
               this.texts.push({
                 x: target.x,
                 y: target.y - 16,
@@ -1703,6 +1852,24 @@ export class FruitNinjaEngine {
           }
         }
       }
+    }
+
+    if (
+      !inputSuspended &&
+      isActivePointer &&
+      controller.isSlashing &&
+      this.phase === 'playing' &&
+      controller.speed > 2.35 &&
+      nowMs - this.lastWhooshFeedbackMs >= 185 &&
+      nowMs - this.lastSliceFeedbackMs >= 120
+    ) {
+      this.lastWhooshFeedbackMs = nowMs;
+      this.callbacks.onFeedback(
+        FEEDBACK_WHOOSH,
+        clamp((controller.speed - 1.8) / 4.2, 0.25, 1.0),
+        0,
+        this.activePowerFlags(),
+      );
     }
 
     if (isActivePointer) {
@@ -1887,7 +2054,8 @@ export class FruitNinjaEngine {
           }
           if (this.lives <= 0) this.deathCause = 'misses';
           this.sound.playMiss();
-          this.callbacks.onFeedback(FEEDBACK_MISS, 0.7);
+          const missIntensity = this.lives <= 0 ? 1.0 : this.lives === 1 ? 0.8 : 0.55;
+          this.callbacks.onFeedback(FEEDBACK_MISS, missIntensity, this.lives, 0);
           this.screenFlashColor = '#ef4444';
           this.screenFlashAlpha = 0.28;
           this.texts.push({

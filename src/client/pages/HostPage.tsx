@@ -25,6 +25,17 @@ import {
   type Box,
 } from '../games/fruitNinja/layout.js';
 import { landingPlateMessage, landingQrState, landingStatus } from '../ui/landingModel.js';
+import {
+  COACH_DONE_MS,
+  COACH_HIDDEN,
+  coachAfterDone,
+  coachOnLink,
+  coachOnRecenter,
+  coachSkip,
+  coachVisible,
+  type CoachState,
+} from '../ui/coachModel.js';
+import { RecenterCoach } from '../ui/RecenterCoach.js';
 import { StoneSlab, isPointInsideStoneSlab, useRockContourLayout } from '../ui/StoneSlab.js';
 import { isTap } from '../games/fruitNinja/hud/pausePebble.js';
 import { audioPebbleBox, audioPebbleSlot, mouseLabelVisible } from '../games/fruitNinja/hud/audioPebble.js';
@@ -161,6 +172,9 @@ export function HostPage() {
   const settingsDrawerRef = useRef<HTMLElement | null>(null);
   const showLeaderboardRef = useRef(false);
   const showLandingRef = useRef(true);
+  /** The recenter coach is up: game input is suspended under it, like under the other overlays. */
+  const coachOpenRef = useRef(false);
+  const phoneLinkedRef = useRef(false);
   const mouseDownRef = useRef(false);
   const rendererRef = useRef<FruitNinjaRenderer | null>(null);
   const pebbleDownRef = useRef<{ x: number; y: number; id: PebbleId } | null>(null);
@@ -194,11 +208,13 @@ export function HostPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedRecord, setSavedRecord] = useState<{ entryId: string; rank: number } | null>(null);
   const [muted, setMuted] = useState<boolean>(false);
+  const [audioBlocked, setAudioBlocked] = useState<boolean>(false);
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(() => readAdvancedOpen(safeStorage()));
   const [viewportWidth, setViewportWidth] = useState<number>(() => window.innerWidth);
   const [viewportHeight, setViewportHeight] = useState<number>(() => window.innerHeight);
   const [tuning, setTuning] = useState<TuningConfig>({ ...DEFAULT_TUNING });
   const [hud, setHud] = useState<GameHudSnapshot | null>(null);
+  const [coach, setCoach] = useState<CoachState>(COACH_HIDDEN);
   const [readout, setReadout] = useState<LiveSensorReadout>({
     yawDeg: 0,
     pitchDeg: 0,
@@ -227,6 +243,18 @@ export function HostPage() {
   useEffect(() => {
     showLandingRef.current = showLanding;
   }, [showLanding]);
+
+  const coachOpen = !showLanding && coachVisible(coach);
+  useEffect(() => {
+    coachOpenRef.current = coachOpen;
+  }, [coachOpen]);
+
+  // after the "locked on" beat, let the coach go
+  useEffect(() => {
+    if (coach.kind !== 'done') return;
+    const t = window.setTimeout(() => setCoach((prev) => coachAfterDone(prev, performance.now())), COACH_DONE_MS);
+    return () => window.clearTimeout(t);
+  }, [coach]);
 
   useEffect(() => {
     if (!showSettings || showLanding) return;
@@ -260,11 +288,20 @@ export function HostPage() {
   }, []);
 
   const toggleMute = useCallback(() => {
-    soundRef.current?.unlock();
+    const s = soundRef.current;
+    if (!mutedRef.current && s?.isBlocked()) {
+      void s.unlock().then((ok) => {
+        setAudioBlocked(!mutedRef.current && s.isBlocked());
+        if (ok) s.playCalibrate();
+      });
+      return;
+    }
+    void s?.unlock();
     const next = !mutedRef.current;
     mutedRef.current = next;
     setMuted(next);
-    soundRef.current?.setMuted(next);
+    s?.setMuted(next);
+    setAudioBlocked(!next && Boolean(s?.isBlocked()));
   }, []);
 
   const openOrToggleSettings = useCallback(() => {
@@ -389,7 +426,8 @@ export function HostPage() {
     };
 
     const engine = new FruitNinjaEngine(sound, {
-      onFeedback: (kind, intensity) => transport.sendFeedback(kind, intensity ?? 1),
+      onFeedback: (kind, intensity, detail, flags) =>
+        transport.sendFeedback(kind, intensity ?? 1, detail ?? 0, flags ?? 0),
       onHudChange: (snapshot) => {
         setHud(snapshot);
         syncGameStateToPhone(snapshot);
@@ -406,10 +444,17 @@ export function HostPage() {
         if (t.controllerConnected) {
           setShowQrModal(false);
         }
+        if (t.controllerConnected && !phoneLinkedRef.current) {
+          const phase = engine.getHudSnapshot().phase;
+          const mouseMode = pipeline.getTuning().mouseMode;
+          setCoach((prev) => coachOnLink(prev, performance.now(), phase, mouseMode));
+        }
+        phoneLinkedRef.current = t.controllerConnected;
       },
       onSensorPacket: (pkt, receivedAtMs) => {
         const canClickUi =
           !showLandingRef.current &&
+          !coachOpenRef.current &&
           pipeline.state.calibrated &&
           !pipeline.getTuning().mouseMode;
         const holdMode = (pkt.flags & FLAG_HOLD_MODE) !== 0;
@@ -430,7 +475,10 @@ export function HostPage() {
           suppressRecenter: clickedUi,
         });
         if (clickedUi || didRecenter) {
-          if (didRecenter) engine.triggerRecenterFlash();
+          if (didRecenter) {
+            engine.triggerRecenterFlash();
+            setCoach((prev) => coachOnRecenter(prev, performance.now()));
+          }
           transport.sendFeedback(FEEDBACK_CALIBRATED, 1);
         }
         const currentHalfFov = pipeline.getTuning().halfFovXDeg;
@@ -451,6 +499,28 @@ export function HostPage() {
     engineRef.current = engine;
     transportRef.current = transport;
     rendererRef.current = renderer;
+
+    const syncAudioBlocked = () => {
+      setAudioBlocked(!mutedRef.current && sound.isBlocked());
+    };
+    const unsubscribeAudioState = sound.subscribeState(syncAudioBlocked);
+    void sound.unlock().then(syncAudioBlocked);
+
+    const onGestureUnlock = () => {
+      if (!sound.isRunning()) {
+        void sound.unlock().then(syncAudioBlocked);
+      }
+    };
+    const onVisibilityUnlock = () => {
+      if (document.visibilityState === 'visible' && !sound.isRunning()) {
+        void sound.unlock().then(syncAudioBlocked);
+      }
+    };
+    window.addEventListener('pointerdown', onGestureUnlock, true);
+    window.addEventListener('keydown', onGestureUnlock, true);
+    window.addEventListener('touchstart', onGestureUnlock, true);
+    window.addEventListener('click', onGestureUnlock, true);
+    document.addEventListener('visibilitychange', onVisibilityUnlock);
     if (import.meta.env.DEV) {
       (window as unknown as { __prism?: unknown }).__prism = { engine, pipeline };
     }
@@ -594,6 +664,7 @@ export function HostPage() {
           pipeline.recenter();
           engine.triggerRecenterFlash();
           transport.sendFeedback(FEEDBACK_CALIBRATED, 1);
+          setCoach((prev) => coachOnRecenter(prev, performance.now()));
         }
       } else if (e.key === 'Escape') {
         if (showLeaderboardRef.current) {
@@ -673,7 +744,7 @@ export function HostPage() {
       pipeline.tick(nowMs);
       if (bgCtx && fgCtx && !showLandingRef.current) {
         const inputSuspended =
-          showLeaderboardRef.current || showSettingsRef.current;
+          showLeaderboardRef.current || showSettingsRef.current || coachOpenRef.current;
         if (pipeline.state.connected && pipeline.state.calibrated && !pipeline.getTuning().mouseMode) {
           const px = pipeline.state.x * viewW;
           const py = pipeline.state.y * viewH;
@@ -753,6 +824,13 @@ export function HostPage() {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('pointermove', onWindowPointerMove);
       window.removeEventListener('pointerup', onWindowPointerUp);
+      window.removeEventListener('pointerdown', onGestureUnlock, true);
+      window.removeEventListener('keydown', onGestureUnlock, true);
+      window.removeEventListener('touchstart', onGestureUnlock, true);
+      window.removeEventListener('click', onGestureUnlock, true);
+      document.removeEventListener('visibilitychange', onVisibilityUnlock);
+      unsubscribeAudioState();
+      sound.dispose();
       renderer3d?.dispose();
       rendererRef.current = null;
       transport.dispose();
@@ -763,9 +841,9 @@ export function HostPage() {
   useEffect(() => {
     const pebble = rendererRef.current?.audioPebble;
     if (!pebble) return;
-    pebble.muted = muted;
+    pebble.muted = muted || audioBlocked;
     pebble.mouseMode = tuning.mouseMode;
-  }, [muted, tuning.mouseMode]);
+  }, [muted, audioBlocked, tuning.mouseMode]);
 
   const updateTuning = (partial: Partial<TuningConfig>) => {
     setTuning((prev) => {
@@ -871,6 +949,7 @@ export function HostPage() {
     pipelineRef.current?.recenter();
     engineRef.current?.triggerRecenterFlash();
     transportRef.current?.sendFeedback(FEEDBACK_CALIBRATED, 1);
+    setCoach((prev) => coachOnRecenter(prev, performance.now()));
   };
 
   const transportLabel =
@@ -1041,6 +1120,9 @@ export function HostPage() {
           </span>
         </button>
       )}
+
+      {/* Recenter how-to, the moment a phone links (closes on the first real Recenter) */}
+      {coachOpen && <RecenterCoach done={coach.kind === 'done'} onSkip={() => setCoach(coachSkip())} />}
 
       {/* QR landing (spec §4.9): sky + title slab on the canvas behind, the stone and the quartz plate here */}
       {showLanding && (
@@ -1379,6 +1461,23 @@ export function HostPage() {
 
       {/* Top-left audio pebble: drawn on the canvas, made accessible by this focusable button over it.
           pointer-events: none, so the mouse and the blade go to the canvas (tap-vs-swipe rule there). */}
+      {audioBlocked && !muted && (
+        <button
+          type="button"
+          className="audio-unlock-pill"
+          onClick={(e) => {
+            e.stopPropagation();
+            const s = soundRef.current;
+            if (!s) return;
+            void s.unlock().then((ok) => {
+              setAudioBlocked(!mutedRef.current && s.isBlocked());
+              if (ok) s.playCalibrate();
+            });
+          }}
+        >
+          Click or press any key to enable audio
+        </button>
+      )}
       {audioButtonBox && (
         <button
           type="button"

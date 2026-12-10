@@ -10,19 +10,79 @@ const PENTATONIC_HZ = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66];
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuf: AudioBuffer | null = null;
+  private silentBuf: AudioBuffer | null = null;
   private muted = false;
   private lastWhooshMs = 0;
+  private stateListeners = new Set<(state: AudioContextState) => void>();
 
-  unlock(): void {
+  subscribeState(cb: (state: AudioContextState) => void): () => void {
+    this.stateListeners.add(cb);
+    if (this.ctx) cb(this.ctx.state);
+    return () => {
+      this.stateListeners.delete(cb);
+    };
+  }
+
+  private notifyState(): void {
+    if (!this.ctx) return;
+    const state = this.ctx.state;
+    for (const cb of this.stateListeners) {
+      cb(state);
+    }
+  }
+
+  isRunning(): boolean {
+    return this.ctx !== null && this.ctx.state === 'running';
+  }
+
+  isBlocked(): boolean {
+    return !this.muted && this.ctx !== null && this.ctx.state !== 'running';
+  }
+
+  async unlock(): Promise<boolean> {
+    if (typeof navigator !== 'undefined') {
+      try {
+        const nav = navigator as Navigator & { audioSession?: { type: string } };
+        if (nav.audioSession && nav.audioSession.type !== 'playback') {
+          nav.audioSession.type = 'playback';
+        }
+      } catch {
+        // ignore unsupported browsers
+      }
+    }
+
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
+      if (typeof window === 'undefined') return false;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return false;
       this.ctx = new AudioCtx();
       this.noiseBuf = this.createNoiseBuffer(this.ctx);
+      this.silentBuf = this.ctx.createBuffer(1, 1, 22050);
+      this.ctx.onstatechange = () => this.notifyState();
     }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+
+    if (this.ctx.state !== 'running') {
+      try {
+        if (this.silentBuf) {
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.silentBuf;
+          src.connect(this.ctx.destination);
+          src.start(0);
+        }
+      } catch {
+        // ignore silent tick error
+      }
+      try {
+        await this.ctx.resume();
+      } catch {
+        // autoplay policy blocked resume
+      }
     }
+
+    this.notifyState();
+    return this.ctx.state === 'running';
   }
 
   setMuted(muted: boolean): void {
@@ -31,6 +91,21 @@ export class SoundEngine {
 
   isMuted(): boolean {
     return this.muted;
+  }
+
+  dispose(): void {
+    this.stateListeners.clear();
+    if (this.ctx) {
+      this.ctx.onstatechange = null;
+      try {
+        void this.ctx.close();
+      } catch {
+        // ignore
+      }
+      this.ctx = null;
+    }
+    this.noiseBuf = null;
+    this.silentBuf = null;
   }
 
   private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -45,8 +120,17 @@ export class SoundEngine {
 
   private ensureReady(): AudioContext | null {
     if (this.muted) return null;
-    if (!this.ctx) this.unlock();
-    if (!this.ctx || this.ctx.state !== 'running') return null;
+    if (!this.ctx) {
+      void this.unlock();
+      return null;
+    }
+    if (this.ctx.state !== 'running') {
+      void this.ctx
+        .resume()
+        .then(() => this.notifyState())
+        .catch(() => {});
+      return null;
+    }
     return this.ctx;
   }
 
