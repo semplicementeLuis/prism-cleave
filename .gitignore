@@ -5,4 +5,5 @@ data/
 *.log
 .DS_Store
 .superpowers/
-.claude/settings.local.json
+.claude/
+.tunnel-url

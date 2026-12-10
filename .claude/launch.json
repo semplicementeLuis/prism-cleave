@@ -1,6 +1,0 @@
-{
-  "version": "0.0.1",
-  "configurations": [
-    { "name": "gyro-client", "runtimeExecutable": "pnpm", "runtimeArgs": ["dev:client"], "port": 5174 }
-  ]
-}
