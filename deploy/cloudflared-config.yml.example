@@ -1,0 +1,13 @@
+# Cloudflare Named Tunnel configuration for Prism Cleave
+# Copy to /etc/cloudflared/config.yml (or ~/.cloudflared/config.yml)
+# Replace <TUNNEL_UUID> and prism.yourdomain.com with your real values.
+
+tunnel: <TUNNEL_UUID>
+credentials-file: /etc/cloudflared/<TUNNEL_UUID>.json
+
+ingress:
+  # Strict allowlist: only your public game hostname routes to localhost:8443
+  - hostname: prism.yourdomain.com
+    service: http://127.0.0.1:8443
+  # Mandatory catch-all: reject any other Host header or path
+  - service: http_status:404

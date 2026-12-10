@@ -3,7 +3,6 @@ set -euo pipefail
 
 REMOTE="${1:-luis@192.168.1.50}"
 REMOTE_DIR="${2:-~/gyro}"
-PUBLIC_HOST="${PUBLIC_HOST:-192.168.1.50}"
 PORT="${PORT:-8443}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,20 +14,33 @@ rsync -az --delete \
   --exclude 'dist' \
   --exclude 'certs' \
   --exclude 'data' \
+  --exclude '.env' \
   --exclude '.tunnel-url' \
   --exclude '.git' \
+  --exclude '.claude' \
+  --exclude '*.db' \
+  --exclude '*.db-wal' \
+  --exclude '*.db-shm' \
   --exclude '*.log' \
   "$ROOT_DIR/" "${REMOTE}:${REMOTE_DIR}/"
 
-echo "[deploy] Compilo e avvio su ${REMOTE}..."
+echo "[deploy] Compilo e riavvio su ${REMOTE}..."
 ssh "$REMOTE" "bash -lc '
   set -euo pipefail
   export PATH=\"\$HOME/.local/bin:\$PATH\"
   cd ${REMOTE_DIR}
-  chmod +x scripts/start_gyro.sh
+  chmod +x scripts/start_gyro.sh scripts/backup-db.mjs deploy/harden-ubuntu.sh
   pnpm install --frozen-lockfile || pnpm install
   pnpm build
-  PUBLIC_HOST=${PUBLIC_HOST} PORT=${PORT} ./scripts/start_gyro.sh
-  sleep 1
-  tail -n 10 ~/gyro-server.log
+
+  if systemctl is-active --quiet prism-cleave.service 2>/dev/null && sudo -n systemctl restart prism-cleave.service 2>/dev/null; then
+    echo \"[deploy] Riavviato servizio systemd prism-cleave.service\"
+    sleep 1
+  else
+    PORT=${PORT} ./scripts/start_gyro.sh
+  fi
+
+  echo \"[deploy] Healthcheck:\"
+  curl -fsS --max-time 5 \"http://127.0.0.1:${PORT}/api/health\"
+  echo \"\"
 '"

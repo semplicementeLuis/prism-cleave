@@ -11,7 +11,8 @@
     "build": "pnpm build:client && pnpm build:server",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "tsx --test tests/*.test.ts",
-    "start": "node dist/server/server/index.js"
+    "start": "node dist/server/server/index.js",
+    "backup:db": "node scripts/backup-db.mjs"
   },
   "dependencies": {
     "qrcode": "^1.5.4",

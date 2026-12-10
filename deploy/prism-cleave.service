@@ -1,0 +1,42 @@
+[Unit]
+Description=Prism Cleave Motion Arcade Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=prism
+Group=prism
+WorkingDirectory=/opt/prism-cleave
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8443
+Environment=TRUST_PROXY=1
+EnvironmentFile=-/opt/prism-cleave/.env
+ExecStart=/usr/bin/node /opt/prism-cleave/dist/server/server/index.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+
+# Security & filesystem isolation
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/opt/prism-cleave/data
+MemoryMax=512M
+LimitNOFILE=4096
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=prism-cleave
+
+[Install]
+WantedBy=multi-user.target
