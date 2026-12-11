@@ -499,13 +499,22 @@ function withMockGlobals<T>(
       });
     }
   }
-  try {
-    return fn();
-  } finally {
+  const restore = () => {
     for (const [k, desc] of prev) {
       if (desc) Object.defineProperty(globalThis, k, desc);
       else delete (globalThis as Record<string, unknown>)[k];
     }
+  };
+  try {
+    const res = fn();
+    if (res && typeof (res as unknown as PromiseLike<unknown>).then === 'function') {
+      return Promise.resolve(res).finally(restore) as unknown as T;
+    }
+    restore();
+    return res;
+  } catch (err) {
+    restore();
+    throw err;
   }
 }
 
@@ -602,6 +611,108 @@ test('SoundEngine unlocks from suspended and interrupted states, tracks isBlocke
       assert.ok(states.includes('suspended'));
       assert.ok(states.includes('interrupted'));
       assert.ok(states.includes('running'));
+
+      unsub();
+      sound.dispose();
+    },
+  );
+});
+
+test('SoundEngine.probe/unlock do not hang on pending resume() promises and recover from closed contexts', async () => {
+  const instances: Array<{
+    state: string;
+    onstatechange: (() => void) | null;
+    triggerStateChange: (next: string) => void;
+  }> = [];
+  let resumeHangs = true;
+  let silentStarts = 0;
+
+  class HangingAudioContext {
+    state = 'suspended';
+    sampleRate = 44100;
+    destination = {};
+    onstatechange: (() => void) | null = null;
+    createBuffer(_c: number, len: number, _r: number) {
+      return { getChannelData: () => new Float32Array(len) };
+    }
+    createBufferSource() {
+      return {
+        buffer: null,
+        connect: () => {},
+        start: () => {
+          silentStarts++;
+        },
+      };
+    }
+    resume() {
+      if (resumeHangs) {
+        return new Promise<void>(() => {
+          // Never resolves without a user gesture in Chrome/Safari
+        });
+      }
+      this.state = 'running';
+      this.onstatechange?.();
+      return Promise.resolve();
+    }
+    async close() {
+      this.state = 'closed';
+    }
+    triggerStateChange(next: string) {
+      this.state = next;
+      this.onstatechange?.();
+    }
+    constructor() {
+      instances.push(this);
+    }
+  }
+
+  await withMockGlobals(
+    {
+      window: { AudioContext: HangingAudioContext },
+      navigator: {},
+    },
+    async () => {
+      const sound = new SoundEngine();
+      const states: string[] = [];
+      const unsub = sound.subscribeState((s) => states.push(s));
+
+      // 1. probe() notifies 'suspended' synchronously even when resume() hangs forever
+      assert.equal(sound.probe(), false);
+      assert.equal(sound.isBlocked(), true);
+      assert.equal(sound.isRunning(), false);
+      assert.deepEqual(states, ['suspended']);
+      assert.equal(silentStarts, 0);
+
+      // 2. unlock(25) respects timeout instead of hanging indefinitely on blocked resume()
+      const okTimeout = await sound.unlock(25);
+      assert.equal(okTimeout, false);
+      assert.equal(sound.isBlocked(), true);
+      assert.equal(silentStarts, 1);
+
+      // 3. Subsequent browser state transition updates subscribers and clears isBlocked()
+      instances[0].triggerStateChange('running');
+      assert.equal(sound.isRunning(), true);
+      assert.equal(sound.isBlocked(), false);
+      assert.ok(states.includes('running'));
+
+      // 4. Recover cleanly if AudioContext becomes 'closed'
+      instances[0].triggerStateChange('closed');
+      assert.equal(sound.isBlocked(), true);
+      resumeHangs = false;
+      assert.equal(sound.probe(), false);
+      assert.equal(instances.length, 2);
+
+      // Wait a microtask for non-blocking probe resume() to settle
+      await Promise.resolve();
+      assert.equal(sound.isRunning(), true);
+      assert.equal(sound.isBlocked(), false);
+
+      // Verify unlock() also creates a fresh context when closed
+      instances[1].triggerStateChange('closed');
+      const okRecreated = await sound.unlock(25);
+      assert.equal(instances.length, 3);
+      assert.equal(okRecreated, true);
+      assert.equal(sound.isRunning(), true);
 
       unsub();
       sound.dispose();

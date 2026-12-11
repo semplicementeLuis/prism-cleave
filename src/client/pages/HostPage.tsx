@@ -179,6 +179,7 @@ export function HostPage() {
   const rendererRef = useRef<FruitNinjaRenderer | null>(null);
   const pebbleDownRef = useRef<{ x: number; y: number; id: PebbleId } | null>(null);
   const mutedRef = useRef(false);
+  const lastAutoUnlockMsRef = useRef(0);
   const advancedOpenRef = useRef(false);
   const plaqueRef = useRef<HTMLButtonElement | null>(null);
   const dockTabletRef = useRef<HTMLElement | null>(null);
@@ -289,7 +290,9 @@ export function HostPage() {
 
   const toggleMute = useCallback(() => {
     const s = soundRef.current;
-    if (!mutedRef.current && s?.isBlocked()) {
+    const justAutoUnlocked = performance.now() - lastAutoUnlockMsRef.current < 500;
+    if (!mutedRef.current && s && (s.isBlocked() || justAutoUnlocked)) {
+      lastAutoUnlockMsRef.current = 0;
       void s.unlock().then((ok) => {
         setAudioBlocked(!mutedRef.current && s.isBlocked());
         if (ok) s.playCalibrate();
@@ -504,16 +507,28 @@ export function HostPage() {
       setAudioBlocked(!mutedRef.current && sound.isBlocked());
     };
     const unsubscribeAudioState = sound.subscribeState(syncAudioBlocked);
-    void sound.unlock().then(syncAudioBlocked);
+    sound.probe();
+    syncAudioBlocked();
 
-    const onGestureUnlock = () => {
+    const onGestureUnlock = (e: Event) => {
       if (!sound.isRunning()) {
-        void sound.unlock().then(syncAudioBlocked);
+        const wasBlocked = !mutedRef.current && sound.isBlocked();
+        if (wasBlocked) {
+          lastAutoUnlockMsRef.current = performance.now();
+        }
+        const fromPill = e.target instanceof Element && Boolean(e.target.closest('.audio-unlock-pill'));
+        void sound.unlock().then((ok) => {
+          syncAudioBlocked();
+          if (ok && wasBlocked && fromPill) {
+            sound.playCalibrate();
+          }
+        });
       }
     };
     const onVisibilityUnlock = () => {
       if (document.visibilityState === 'visible' && !sound.isRunning()) {
-        void sound.unlock().then(syncAudioBlocked);
+        sound.probe();
+        syncAudioBlocked();
       }
     };
     window.addEventListener('pointerdown', onGestureUnlock, true);
@@ -1469,13 +1484,14 @@ export function HostPage() {
             e.stopPropagation();
             const s = soundRef.current;
             if (!s) return;
+            const wasBlocked = !mutedRef.current && s.isBlocked();
             void s.unlock().then((ok) => {
               setAudioBlocked(!mutedRef.current && s.isBlocked());
-              if (ok) s.playCalibrate();
+              if (ok && wasBlocked) s.playCalibrate();
             });
           }}
         >
-          Click or press any key to enable audio
+          Click anywhere or press any key to enable audio
         </button>
       )}
       {audioButtonBox && (
@@ -1483,9 +1499,9 @@ export function HostPage() {
           type="button"
           className="audio-pebble-a11y"
           style={audioButtonBox}
-          aria-label={muted ? 'Audio muted' : 'Audio on'}
+          aria-label={muted ? 'Audio muted' : audioBlocked ? 'Audio blocked — click to enable' : 'Audio on'}
           aria-keyshortcuts="A"
-          title={muted ? 'Audio muted (A)' : 'Audio on (A)'}
+          title={muted ? 'Audio muted (A)' : audioBlocked ? 'Click to enable audio (A)' : 'Audio on (A)'}
           onClick={() => {
             rendererRef.current?.audioPebble.triggerPress();
             toggleMute();

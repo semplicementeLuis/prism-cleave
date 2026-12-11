@@ -39,7 +39,8 @@ export class SoundEngine {
     return !this.muted && this.ctx !== null && this.ctx.state !== 'running';
   }
 
-  async unlock(): Promise<boolean> {
+  /** Creates/recovers the AudioContext synchronously and notifies state listeners immediately. */
+  private ensureContext(): AudioContext | null {
     if (typeof navigator !== 'undefined') {
       try {
         const nav = navigator as Navigator & { audioSession?: { type: string } };
@@ -51,36 +52,81 @@ export class SoundEngine {
       }
     }
 
+    if (this.ctx && this.ctx.state === 'closed') {
+      this.ctx.onstatechange = null;
+      this.ctx = null;
+      this.noiseBuf = null;
+      this.silentBuf = null;
+    }
+
     if (!this.ctx) {
-      if (typeof window === 'undefined') return false;
+      if (typeof window === 'undefined') return null;
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return false;
+      if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
       this.noiseBuf = this.createNoiseBuffer(this.ctx);
       this.silentBuf = this.ctx.createBuffer(1, 1, 22050);
       this.ctx.onstatechange = () => this.notifyState();
+      this.notifyState();
     }
 
-    if (this.ctx.state !== 'running') {
+    return this.ctx;
+  }
+
+  /**
+   * Non-blocking check/resume safe on initial page load (outside a user gesture).
+   * Immediately exposes `'suspended'` state instead of awaiting a hanging `resume()` promise.
+   */
+  probe(): boolean {
+    const ctx = this.ensureContext();
+    if (!ctx) return false;
+    if (ctx.state === 'running') return true;
+    try {
+      void ctx
+        .resume()
+        .then(() => this.notifyState())
+        .catch(() => {});
+    } catch {
+      // ignore autoplay block
+    }
+    return false;
+  }
+
+  async unlock(timeoutMs = 300): Promise<boolean> {
+    const ctx = this.ensureContext();
+    if (!ctx) return false;
+
+    if (ctx.state !== 'running') {
       try {
         if (this.silentBuf) {
-          const src = this.ctx.createBufferSource();
+          const src = ctx.createBufferSource();
           src.buffer = this.silentBuf;
-          src.connect(this.ctx.destination);
+          src.connect(ctx.destination);
           src.start(0);
         }
       } catch {
         // ignore silent tick error
       }
+      let timer: ReturnType<typeof setTimeout> | null = null;
       try {
-        await this.ctx.resume();
+        const resumePromise = Promise.resolve(ctx.resume());
+        void resumePromise.then(() => this.notifyState()).catch(() => {});
+        await Promise.race([
+          resumePromise,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, Math.max(0, timeoutMs));
+          }),
+        ]);
       } catch {
         // autoplay policy blocked resume
+      } finally {
+        if (timer !== null) clearTimeout(timer);
       }
     }
 
+    if (!this.ctx) return false;
     this.notifyState();
     return this.ctx.state === 'running';
   }
@@ -120,15 +166,19 @@ export class SoundEngine {
 
   private ensureReady(): AudioContext | null {
     if (this.muted) return null;
-    if (!this.ctx) {
-      void this.unlock();
-      return null;
+    if (!this.ctx || this.ctx.state === 'closed') {
+      this.probe();
+      return this.ctx && this.ctx.state === 'running' ? this.ctx : null;
     }
     if (this.ctx.state !== 'running') {
-      void this.ctx
-        .resume()
-        .then(() => this.notifyState())
-        .catch(() => {});
+      try {
+        void this.ctx
+          .resume()
+          .then(() => this.notifyState())
+          .catch(() => {});
+      } catch {
+        // ignore
+      }
       return null;
     }
     return this.ctx;

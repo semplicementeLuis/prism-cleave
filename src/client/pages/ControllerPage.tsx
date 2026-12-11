@@ -71,6 +71,7 @@ const SHARDS_COMBO = 14;
 
 const STORAGE_HAPTICS_ENABLED = 'prism_cleave_haptics_enabled';
 const STORAGE_HAPTICS_STRENGTH = 'prism_cleave_haptics_strength';
+const STORAGE_PHONE_AUDIO = 'prism_cleave_phone_audio';
 
 const POWER_BY_CODE: Record<number, RelicPowerKind> = {
   [POWER_CODE_SLOW_MO]: 'slow_mo',
@@ -99,6 +100,14 @@ function readHapticsStrength(): HapticStrength {
     // ignore
   }
   return 'normal';
+}
+
+function readPhoneAudio(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_PHONE_AUDIO) === 'true';
+  } catch {
+    return false;
+  }
 }
 
 type SensitivityPreset = 'low' | 'medium' | 'high';
@@ -142,7 +151,7 @@ export function ControllerPage() {
   const [holdMode, setHoldMode] = useState(true);
   const [touchDown, setTouchDown] = useState(false);
   const [sensitivity, setSensitivity] = useState<SensitivityPreset>('medium');
-  const [phoneAudio, setPhoneAudio] = useState(false);
+  const [phoneAudio, setPhoneAudio] = useState<boolean>(readPhoneAudio);
   const [hapticsEnabled, setHapticsEnabled] = useState<boolean>(readHapticsEnabled);
   const [hapticsStrength, setHapticsStrength] = useState<HapticStrength>(readHapticsStrength);
   const [hapticCap] = useState(() => detectHapticCapability());
@@ -166,7 +175,7 @@ export function ControllerPage() {
   const holdModeRef = useRef(true);
   const touchDownRef = useRef(false);
   const halfFovRef = useRef(SENSITIVITY_FOV.medium);
-  const phoneAudioRef = useRef(false);
+  const phoneAudioRef = useRef(phoneAudio);
   const pendingRecenterRef = useRef(false);
   const seqRef = useRef(0);
   const sentCountRef = useRef(0);
@@ -187,6 +196,11 @@ export function ControllerPage() {
 
   useEffect(() => {
     phoneAudioRef.current = phoneAudio;
+    try {
+      localStorage.setItem(STORAGE_PHONE_AUDIO, String(phoneAudio));
+    } catch {
+      // ignore
+    }
   }, [phoneAudio]);
 
   useEffect(() => {
@@ -491,7 +505,9 @@ export function ControllerPage() {
     if (!soundRef.current) {
       soundRef.current = new SoundEngine();
     }
-    soundRef.current.unlock();
+    void soundRef.current.unlock().then((ok) => {
+      if (ok && phoneAudioRef.current) soundRef.current?.playCalibrate();
+    });
 
     try {
       const DOE = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
