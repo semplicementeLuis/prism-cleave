@@ -69,4 +69,33 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 EOF
 chmod 644 /etc/cron.d/prism-cleave-backup
 
+USER_CF_DIR="/home/${APP_USER}/.cloudflared"
+CLOUDFLARED_BIN="$(command -v cloudflared || echo "/home/${APP_USER}/.local/bin/cloudflared")"
+if [ -f "${USER_CF_DIR}/config.yml" ] && [ -x "$CLOUDFLARED_BIN" ]; then
+  echo "[harden] 6. Installing Cloudflare Named Tunnel system service (cloudflared.service)..."
+  if [[ "$CLOUDFLARED_BIN" == /home/* ]]; then
+    install -m 755 "$CLOUDFLARED_BIN" /usr/local/bin/cloudflared
+    CLOUDFLARED_BIN="/usr/local/bin/cloudflared"
+  fi
+  mkdir -p /etc/cloudflared
+  chmod 755 /etc/cloudflared
+  for cred in "${USER_CF_DIR}"/*.json; do
+    [ -f "$cred" ] || continue
+    install -m 600 "$cred" "/etc/cloudflared/$(basename "$cred")"
+  done
+  sed "s|${USER_CF_DIR}/|/etc/cloudflared/|g" "${USER_CF_DIR}/config.yml" > /etc/cloudflared/config.yml
+  chmod 600 /etc/cloudflared/config.yml
+
+  pkill -u "$APP_USER" -x cloudflared 2>/dev/null || true
+  sleep 0.3
+
+  if [ ! -f /etc/systemd/system/cloudflared.service ]; then
+    "$CLOUDFLARED_BIN" service install
+  fi
+  systemctl daemon-reload
+  systemctl enable --now cloudflared.service
+  systemctl restart cloudflared.service
+  systemctl --no-pager status cloudflared.service | head -n 12
+fi
+
 echo "[harden] Done! Port 8443 is bound to 127.0.0.1 only and unreachable from LAN/WAN."
