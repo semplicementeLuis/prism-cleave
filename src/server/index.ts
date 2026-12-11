@@ -99,15 +99,20 @@ interface ClientMeta {
 
 function detectLanIp(): string {
   if (process.env.PUBLIC_HOST) return process.env.PUBLIC_HOST;
-  const ifaces = os.networkInterfaces();
-  for (const name of Object.keys(ifaces)) {
-    const entries = ifaces[name];
-    if (!entries) continue;
-    for (const entry of entries) {
-      if (entry.family === 'IPv4' && !entry.internal && !entry.address.startsWith('100.')) {
-        return entry.address;
+  if (process.env.NODE_ENV === 'production') return '127.0.0.1';
+  try {
+    const ifaces = os.networkInterfaces();
+    for (const name of Object.keys(ifaces)) {
+      const entries = ifaces[name];
+      if (!entries) continue;
+      for (const entry of entries) {
+        if (entry.family === 'IPv4' && !entry.internal && !entry.address.startsWith('100.')) {
+          return entry.address;
+        }
       }
     }
+  } catch {
+    // Restricted sandboxes (e.g. systemd RestrictAddressFamilies without AF_NETLINK)
   }
   return '127.0.0.1';
 }
