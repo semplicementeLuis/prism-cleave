@@ -229,6 +229,21 @@ test('live HTTP & WebSocket integration: security headers, /api/health, no LAN l
       const envRes = await fetch(`${base}/.env`);
       assert.equal(envRes.status, 403);
 
+      // 3b. Plain HTTP via proxy (cf-ray + x-forwarded-proto: http) redirects 301 to HTTPS without HSTS
+      const httpViaProxy = await fetch(`${base}/controller?room=ABCD`, {
+        headers: { 'cf-ray': 'test-ray', 'x-forwarded-proto': 'http' },
+        redirect: 'manual',
+      });
+      assert.equal(httpViaProxy.status, 301);
+      assert.equal(httpViaProxy.headers.get('location'), 'https://prism.example.com/controller?room=ABCD');
+      assert.equal(httpViaProxy.headers.get('strict-transport-security'), null);
+
+      const httpsViaProxy = await fetch(`${base}/controller?room=ABCD`, {
+        headers: { 'cf-ray': 'test-ray', 'x-forwarded-proto': 'https' },
+      });
+      assert.equal(httpsViaProxy.status, 200);
+      assert.ok(httpsViaProxy.headers.get('strict-transport-security')?.includes('max-age=31536000'));
+
       // 4. Leaderboard POST requires application/json & enforces rate limit (429)
       const badCtRes = await fetch(`${base}/api/leaderboard/classic`, {
         method: 'POST',

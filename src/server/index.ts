@@ -397,10 +397,14 @@ export async function createAppServer(partialConfig: Partial<ServerConfig> = {})
     }
 
     const publicHttpsUrl = readPublicHttpsUrl();
+    const forwardedProto = String(req.headers['x-forwarded-proto'] ?? '')
+      .split(',')[0]
+      ?.trim()
+      .toLowerCase();
+    const cfVisitor = String(req.headers['cf-visitor'] ?? '');
     const isBehindHttpsProxy =
-      req.headers['x-forwarded-proto'] === 'https' ||
-      Boolean(req.headers['cf-connecting-ip']) ||
-      Boolean(req.headers['cf-ray']);
+      forwardedProto === 'https' ||
+      (forwardedProto !== 'http' && cfVisitor.includes('"https"'));
     const clientIp = getClientIp(req, trustProxy);
 
     if (pathname === '/api/health') {
@@ -462,31 +466,29 @@ export async function createAppServer(partialConfig: Partial<ServerConfig> = {})
       return;
     }
 
-    const isPageRoute = pathname === '/' || pathname.startsWith('/controller');
+    const safeFilePath = resolveSafeStaticPath(staticDir, pathname);
+    if (!safeFilePath) {
+      sendTextHttp(res, 403, 'Forbidden', isBehindHttpsProxy);
+      return;
+    }
+
     if (
       !isBehindHttpsProxy &&
-      isPageRoute &&
       publicHttpsUrl &&
       urlObj.searchParams.get('local') !== '1'
     ) {
       const target = `${publicHttpsUrl}${pathname}${urlObj.search}`;
-      res.writeHead(302, {
+      res.writeHead(301, {
         ...buildSecurityHeaders(false),
         Location: target,
         'Cache-Control': 'no-store',
       });
-      res.end(`Redirecting to ${target}`);
+      res.end(req.method === 'HEAD' ? undefined : `Redirecting to ${target}`);
       return;
     }
 
     if (!fs.existsSync(staticDir)) {
       sendTextHttp(res, 503, 'Frontend not built yet. Run: pnpm build', isBehindHttpsProxy);
-      return;
-    }
-
-    const safeFilePath = resolveSafeStaticPath(staticDir, pathname);
-    if (!safeFilePath) {
-      sendTextHttp(res, 403, 'Forbidden', isBehindHttpsProxy);
       return;
     }
 
