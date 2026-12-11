@@ -28,9 +28,14 @@ fi
 
 echo "[harden] 2. Enabling unattended security updates..."
 if command -v apt-get >/dev/null 2>&1; then
-  DEBIAN_FRONTEND=noninteractive apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq unattended-upgrades
-  dpkg-reconfigure -f noninteractive unattended-upgrades || true
+  if dpkg -s unattended-upgrades >/dev/null 2>&1; then
+    dpkg-reconfigure -f noninteractive unattended-upgrades || true
+  else
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq unattended-upgrades || \
+      echo "[harden] WARNING: skipping unattended-upgrades install (check APT PPAs)"
+    dpkg-reconfigure -f noninteractive unattended-upgrades 2>/dev/null || true
+  fi
 fi
 
 echo "[harden] 3. Ensuring data directory permissions..."
